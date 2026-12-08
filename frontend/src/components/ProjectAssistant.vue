@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 import {
+  Copy,
   ArrowUp,
   Bot,
   Check,
@@ -8,6 +9,9 @@ import {
   FileText,
   Lightbulb,
   MessageSquareText,
+  Mic,
+  MicOff,
+  Volume2,
   Paperclip,
   Plus,
   RotateCcw,
@@ -15,7 +19,8 @@ import {
   Square,
   X,
 } from "lucide-vue-next";
-import { api } from "../api";
+import { streamPost } from "../lib/sse";
+import { toast } from "../lib/toast";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import ProjectContextBar from "./ProjectContextBar.vue";
@@ -52,6 +57,16 @@ const providerId = ref("deepseek");
 const menu = ref("");
 const elapsed = ref(0);
 let requestController = null;
+// 附件正文（文本类文件在浏览器端读取后参与 RAG 检索）
+const attachedDocs = ref([]);
+const retrievalHits = ref([]);
+const streamingId = ref(null);
+// 语音交互（Web Speech API）：语音输入 + 回答朗读
+const SpeechRecognition = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
+const voiceSupported = Boolean(SpeechRecognition);
+const listening = ref(false);
+const speakingId = ref(null);
+let recognition = null;
 let elapsedTimer = null;
 
 const quickPrompts = [
@@ -81,8 +96,8 @@ const projectContext = computed(() => {
     ]);
     return {
       materials: [
-        ...materials,
-        ...attachments.value.map((name) => ({ name, content: '' })),
+        ...materials.map((item) => typeof item === "string" ? item : { name: item.name, content: item.content || "" }),
+        ...attachments.value.map((name) => ({ name, content: attachedDocs.value.find((doc) => doc.name === name)?.content || "" })),
       ].filter((item, index, list) => list.findIndex((entry) => (typeof entry === 'string' ? entry : entry.name) === (typeof item === 'string' ? item : item.name)) === index),
       workflowNodes: nodes.map(
         (node) =>
@@ -105,7 +120,11 @@ const contextCount = computed(
     projectContext.value.workflowNodes.length +
     (projectContext.value.workflowReport ? 1 : 0),
 );
-const thinkingSteps = computed(() => [
+const thinkingSteps = computed(() => retrievalHits.value.length ? [
+  "读取项目概况与当前问题",
+  `RAG混合检索命中${retrievalHits.value.length}个片段：${retrievalHits.value.slice(0, 3).map((hit) => `${hit.id}·${hit.source}`).join("、")}`,
+  "基于检索片段流式生成回答",
+] : [
   "读取项目概况与当前问题",
   projectContext.value.materials.length
     ? `检索${projectContext.value.materials.length}项材料索引`
@@ -172,41 +191,111 @@ async function sendMessage(text = input.value) {
   thinkingOpen.value = true;
   startTimer();
   requestController = new AbortController();
+  retrievalHits.value = [];
+  const assistantMessage = { id: `assistant-${Date.now()}`, role: "assistant", content: "", citations: [], streaming: true };
+  let added = false;
   try {
-    const response = await api("/assistant/chat", {
-      method: "POST",
-      signal: requestController.signal,
-      body: JSON.stringify({
+    await streamPost(
+      "/assistant/stream",
+      {
         project: props.project,
         question,
         messages: messages.value.slice(0, -1),
         context: projectContext.value,
         preferences: { mode: mode.value, effort: effort.value },
         providerId: providerId.value,
-      }),
-    });
-    messages.value.push({
-      id: `assistant-${Date.now()}`,
-      role: "assistant",
-      content: response.content,
-      citations: response.citations || [],
-      elapsed: elapsed.value,
-    });
+      },
+      (event) => {
+        if (event.type === "retrieval") retrievalHits.value = event.hits;
+        else if (event.type === "token") {
+          if (!added) {
+            messages.value.push(assistantMessage);
+            added = true;
+            streamingId.value = assistantMessage.id;
+          }
+          messages.value[messages.value.length - 1].content += event.text;
+          scrollToBottom();
+        } else if (event.type === "final") {
+          const final = { ...assistantMessage, content: event.answer.content, citations: event.answer.citations || [], elapsed: elapsed.value, streaming: false };
+          if (added) messages.value[messages.value.length - 1] = final;
+          else messages.value.push(final);
+          added = true;
+        } else if (event.type === "error") error.value = event.message;
+      },
+      requestController.signal,
+    );
     persist();
   } catch (requestError) {
     if (requestError.name !== "AbortError") error.value = requestError.message;
+    if (added) {
+      messages.value[messages.value.length - 1].streaming = false;
+      persist();
+    }
   } finally {
     sending.value = false;
     thinkingOpen.value = false;
     requestController = null;
+    streamingId.value = null;
     stopTimer();
     scrollToBottom();
   }
 }
+function toggleVoice() {
+  if (!voiceSupported) return;
+  if (listening.value) {
+    recognition?.stop();
+    return;
+  }
+  recognition = new SpeechRecognition();
+  recognition.lang = "zh-CN";
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  const base = input.value;
+  recognition.onresult = (event) => {
+    input.value = base + [...event.results].map((result) => result[0].transcript).join("");
+  };
+  recognition.onend = () => { listening.value = false; };
+  recognition.onerror = (event) => {
+    listening.value = false;
+    if (event.error !== "aborted") error.value = event.error === "not-allowed" ? "麦克风权限被拒绝" : `语音识别失败：${event.error}`;
+  };
+  listening.value = true;
+  recognition.start();
+}
+async function copyMessage(message) {
+  try {
+    await navigator.clipboard.writeText(message.content);
+    toast.success("已复制回答");
+  } catch {
+    toast.error("复制失败", "浏览器不允许访问剪贴板");
+  }
+}
+function speak(message) {
+  if (!window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  if (speakingId.value === message.id) {
+    speakingId.value = null;
+    return;
+  }
+  const text = String(message.content).replace(/\[C\d+\]|[#*`>|-]/g, "");
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "zh-CN";
+  utterance.rate = 1.05;
+  utterance.onend = () => { speakingId.value = null; };
+  speakingId.value = message.id;
+  window.speechSynthesis.speak(utterance);
+}
 function stopResponse() {
   requestController?.abort();
 }
+async function readAttachment(file) {
+  if (!/\.(txt|md|markdown|json|csv|js|ts|vue|py|html|css)$/i.test(file.name) || file.size > 2_000_000) return { name: file.name, content: "" };
+  return { name: file.name, content: (await file.text()).slice(0, 60000) };
+}
 function handleFiles(event) {
+  Promise.all([...event.target.files].map(readAttachment)).then((docs) => {
+    attachedDocs.value = [...attachedDocs.value.filter((doc) => !docs.some((item) => item.name === doc.name)), ...docs].slice(-8);
+  });
   attachments.value = [
     ...new Set([
       ...attachments.value,
@@ -221,7 +310,11 @@ function resetChat() {
   messages.value = [initialMessage];
   persist();
 }
-onBeforeUnmount(stopTimer);
+onBeforeUnmount(() => {
+  stopTimer();
+  recognition?.abort();
+  window.speechSynthesis?.cancel();
+});
 </script>
 
 <template>
@@ -364,6 +457,7 @@ onBeforeUnmount(stopTimer);
               <div
                 v-if="message.role === 'assistant'"
                 class="message-markdown"
+                :class="{ streaming: message.streaming }"
                 v-html="renderMarkdown(message.content)"
               ></div>
               <p v-else>{{ message.content }}</p>
@@ -377,10 +471,25 @@ onBeforeUnmount(stopTimer);
               </div>
               <em v-if="message.role === 'assistant' && message.elapsed"
                 >思考了{{ formatElapsed(message.elapsed) }}</em
+              ><button
+                v-if="message.role === 'assistant' && !message.streaming && message.content"
+                class="message-speak"
+                :class="{ active: speakingId === message.id }"
+                :title="speakingId === message.id ? '停止朗读' : '朗读回答'"
+                @click="speak(message)"
               >
+                <Volume2 :size="13" />{{ speakingId === message.id ? "朗读中" : "朗读" }}
+              </button><button
+                v-if="message.role === 'assistant' && !message.streaming && message.content"
+                class="message-speak"
+                title="复制回答"
+                @click="copyMessage(message)"
+              >
+                <Copy :size="13" />复制
+              </button>
             </div>
           </article>
-          <div v-if="sending" class="assistant-thinking codex-thinking">
+          <div v-if="sending && !streamingId" class="assistant-thinking codex-thinking">
             <button @click="thinkingOpen = !thinkingOpen">
               <Sparkles :size="15" /><span class="thinking-shimmer"
                 >正在分析项目</span
@@ -493,6 +602,15 @@ onBeforeUnmount(stopTimer);
               </button>
               <span></span>
               <button
+                v-if="voiceSupported"
+                class="composer-icon voice-button"
+                :class="{ listening }"
+                :title="listening ? '停止语音输入' : '语音输入'"
+                @click.stop="toggleVoice"
+              >
+                <MicOff v-if="listening" :size="16" /><Mic v-else :size="16" />
+              </button>
+              <button
                 v-if="sending"
                 class="composer-send armed"
                 title="停止生成"
@@ -528,3 +646,13 @@ onBeforeUnmount(stopTimer);
     </div>
   </div>
 </template>
+
+<style>
+.message-markdown.streaming > :last-child::after { display: inline-block; width: 7px; height: 15px; margin-left: 3px; vertical-align: -2px; border-radius: 2px; background: #6366f1; content: ""; animation: caret-blink 1s steps(2) infinite; }
+@keyframes caret-blink { 50% { opacity: 0; } }
+.message-speak { display: inline-flex; gap: 4px; align-items: center; margin-left: 10px; padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 99px; color: #64748b; font-size: 12px; background: #fff; cursor: pointer; transition: all 0.2s; }
+.message-speak:hover, .message-speak.active { border-color: #c7d2fe; color: #4f46e5; background: #eef2ff; }
+.voice-button.listening { color: #fff !important; background: #ef4444 !important; animation: voice-pulse 1.2s ease-in-out infinite; }
+@keyframes voice-pulse { 50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.18); } }
+@media (prefers-reduced-motion: reduce) { .message-markdown.streaming > :last-child::after, .voice-button.listening { animation: none; } }
+</style>

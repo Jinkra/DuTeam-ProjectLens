@@ -72,7 +72,7 @@ onMounted(loadMembership)
         <div class="account-section-heading"><div><h2>用量概览</h2><p>所有AI评审、项目助手对话与工作流运行统一计入账户用量。</p></div><button class="icon-button" title="刷新用量" @click="loadMembership"><RefreshCw :size="16" /></button></div>
         <div class="account-usage-grid">
           <article v-for="row in usageRows" :key="row.key" class="account-usage-card">
-            <header><span><component :is="row.icon" :size="18" /></span><div><strong>{{ row.label }}</strong><small>{{ row.note }}</small></div><b>{{ percent(row.key) }}%</b></header>
+            <header><span><component :is="row.icon" :size="18" /></span><div><strong>{{ row.label }}</strong><small>{{ row.note }}</small></div><b class="usage-ring" :class="{ hot: percent(row.key) >= 80 }" :style="{ '--p': percent(row.key) }"><em>{{ percent(row.key) }}%</em></b></header>
             <div class="account-usage-value"><strong>{{ usedValue(row.key) }}</strong><span>/{{ limitValue(row.key) }}</span></div>
             <div class="account-usage-track"><i :style="{ width: `${percent(row.key)}%` }"></i></div>
             <footer><span>剩余{{ remaining(row.key) }}次</span><em>{{ percent(row.key) >= 80 ? '接近上限' : '额度正常' }}</em></footer>

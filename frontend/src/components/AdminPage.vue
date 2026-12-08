@@ -53,8 +53,52 @@ const adminView = ref("overview");
 const admin = computed(() =>
   props.user?.role === "admin" ? props.user : localAdmin.value,
 );
+const userFilter = ref("all");
+const userFilters = [
+  { id: "all", label: "全部" },
+  { id: "free", label: "Free" },
+  { id: "pro", label: "Pro" },
+  { id: "team", label: "Team" },
+  { id: "admin", label: "管理员" },
+  { id: "suspended", label: "已暂停" },
+];
+function matchesFilter(user, id = userFilter.value) {
+  if (id === "all") return true;
+  if (id === "admin") return user.role === "admin";
+  if (id === "suspended") return user.status === "suspended";
+  return user.plan === id;
+}
+const filterCount = (id) => (overview.value?.users || []).filter((user) => matchesFilter(user, id)).length;
+const planMix = computed(() => {
+  const users = overview.value?.users || [];
+  const total = users.length || 1;
+  const tones = { free: "#c5caff", pro: "#5b5cf0", team: "#0ea5b7" };
+  let offset = 0;
+  return ["free", "pro", "team"].map((plan) => {
+    const count = users.filter((user) => user.plan === plan).length;
+    const share = (count / total) * 100;
+    const item = { plan, count, share, color: tones[plan], offset };
+    offset += share;
+    return item;
+  });
+});
+const planGradient = computed(() =>
+  `conic-gradient(${planMix.value.map((item) => `${item.color} ${item.offset}% ${item.offset + item.share}%`).join(", ")})`,
+);
+const topUsage = computed(() =>
+  [...(overview.value?.users || [])]
+    .map((user) => ({
+      id: user.id,
+      name: user.name,
+      used: user.usage?.used?.total || 0,
+      limit: user.usage?.limits?.total || 1,
+    }))
+    .sort((a, b) => b.used / b.limit - a.used / a.limit)
+    .slice(0, 5),
+);
+const usagePercent = (item) => Math.min(100, Math.round((item.used / (item.limit || 1)) * 100));
 const filteredUsers = computed(() =>
-  (overview.value?.users || []).filter((user) =>
+  (overview.value?.users || []).filter((user) => matchesFilter(user)).filter((user) =>
     `${user.name}${user.email}${user.id}`
       .toLowerCase()
       .includes(query.value.toLowerCase()),
@@ -91,6 +135,8 @@ async function saveProvider(provider) {
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
         model: provider.model,
+        visionModel: provider.visionModel,
+        embeddingModel: provider.embeddingModel,
         enabled: provider.enabled,
       }),
     });
@@ -436,6 +482,24 @@ onMounted(load);
               </div>
             </article>
           </section>
+          <section class="admin-insights">
+            <article class="admin-insight">
+              <header><h3>会员构成</h3><small>按当前用户统计</small></header>
+              <div class="admin-donut-wrap">
+                <div class="admin-donut" :style="{ background: planGradient }"><span><strong>{{ overview.users.length }}</strong><small>用户</small></span></div>
+                <ul>
+                  <li v-for="item in planMix" :key="item.plan"><i :style="{ background: item.color }"></i>{{ item.plan.toUpperCase() }}<b>{{ item.count }}</b><em>{{ Math.round(item.share) }}%</em></li>
+                </ul>
+              </div>
+            </article>
+            <article class="admin-insight">
+              <header><h3>周期用量 Top 5</h3><small>按限额占用比例排序</small></header>
+              <div class="admin-usage-list">
+                <div v-for="item in topUsage" :key="item.id"><span>{{ item.name }}</span><i><b :class="{ hot: usagePercent(item) >= 80 }" :style="{ width: usagePercent(item) + '%' }"></b></i><em>{{ usagePercent(item) }}%</em></div>
+                <p v-if="!topUsage.length">暂无用量数据</p>
+              </div>
+            </article>
+          </section>
           <section class="admin-users">
             <div class="admin-table-head">
               <div><h2>用户与订阅</h2></div>
@@ -451,6 +515,9 @@ onMounted(load);
               ><button class="icon-button" title="刷新" @click="load">
                 <RefreshCw :size="17" />
               </button>
+            </div>
+            <div class="admin-filter-chips">
+              <button v-for="chip in userFilters" :key="chip.id" :class="{ active: userFilter === chip.id }" @click="userFilter = chip.id">{{ chip.label }}<b>{{ filterCount(chip.id) }}</b></button>
             </div>
             <div class="admin-table">
               <div class="admin-row admin-row-header">
@@ -586,6 +653,16 @@ onMounted(load);
                 </div>
                 ></label
               >
+              <label
+                >视觉模型（多模态截图评审，留空则不启用）<input
+                  v-model.trim="provider.visionModel"
+                  placeholder="如 qwen-vl-max / gpt-4o-mini"
+              /></label>
+              <label
+                >向量模型（RAG 稠密检索，留空使用本地向量）<input
+                  v-model.trim="provider.embeddingModel"
+                  placeholder="如 text-embedding-v3"
+              /></label>
               <footer>
                 <span>{{ providerMessages[provider.id] }}</span><button
                   class="button button-ghost"

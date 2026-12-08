@@ -8,7 +8,8 @@ import { chatWithProject } from './assistant.js'
 import { fetchProviderModels, getAiProvider, getAiProviders, publicProvider, saveAiProvider, testProvider } from './ai-config.js'
 import { createReview } from './review.js'
 import { analyzeDefenseAnswer } from './defense.js'
-import { readStore, updateStore } from './store.js'
+import { readIntegration, readStore, updateStore } from './store.js'
+import { mountRemoteMcp, revokeUserKey, rotateUserKey } from './mcp-remote.js'
 
 const app = express()
 const port = Number(process.env.PORT || 4100)
@@ -234,6 +235,99 @@ app.post('/api/reviews/analyze', requireAuth, async (req, res) => {
   }
 })
 
+/** 打开 SSE 通道，返回 send(event) 与 close() */
+function openEventStream(res) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
+  res.flushHeaders?.()
+  let closed = false
+  res.on('close', () => { closed = true })
+  const heartbeat = setInterval(() => !closed && res.write(': ping\n\n'), 15000)
+  return {
+    get closed() { return closed },
+    send(event) { if (!closed) res.write(`data: ${JSON.stringify(event)}\n\n`) },
+    close() { clearInterval(heartbeat); if (!closed) res.end() },
+  }
+}
+
+function sanitizeImages(images) {
+  return (Array.isArray(images) ? images : [])
+    .filter((image) => /^data:image\/(png|jpe?g|webp);base64,/.test(image?.dataUrl || '') && image.dataUrl.length < 4_000_000)
+    .slice(0, 4)
+    .map((image) => ({ name: String(image.name || '截图').slice(0, 80), dataUrl: image.dataUrl }))
+}
+
+// 流式 Agent 评审：通过 SSE 实时推送阶段、计划、工具调用、思考过程与最终结果
+// 接口协议：MCP 接入状态与开放 API 目录
+app.get('/api/integrations', requireAuth, async (req, res) => {
+  const mcp = await readIntegration(`mcp:${req.user.sub}`).catch(() => null)
+  const data = await readStore()
+  const user = data.users.find((item) => item.id === req.user.sub)
+  const origin = `${req.protocol}://${req.get('host')}`
+  res.json({
+    mcp: { connected: Boolean(mcp?.connectedAt), ...(mcp || {}), endpoint: `${origin}/mcp`, key: user?.mcpKey ? { preview: user.mcpKey.preview, createdAt: user.mcpKey.createdAt } : null },
+    api: { baseUrl: `${origin}/api`, auth: 'Bearer JWT' },
+  })
+})
+
+// 个人 MCP 访问密钥：生成（明文只返回这一次）与撤销
+app.post('/api/integrations/mcp-key', requireAuth, async (req, res) => {
+  res.json(await rotateUserKey(req.user.sub))
+})
+app.delete('/api/integrations/mcp-key', requireAuth, async (req, res) => {
+  await revokeUserKey(req.user.sub)
+  res.json({ ok: true })
+})
+
+mountRemoteMcp(app, { consumeUsage: (userId) => consumeUsage(userId) })
+
+app.post('/api/reviews/agent', requireAuth, async (req, res) => {
+  const { project, providerId = 'deepseek', units = 1 } = req.body
+  if (!project?.name?.trim()) return res.status(400).json({ message: '项目名称不能为空。' })
+  const provider = await getAiProvider(providerId)
+  if (!provider.configured) return res.status(503).json({ message: `暂未开放${provider.label}，请联系管理员完成模型配置。` })
+  const consumed = await consumeUsage(req.user.sub, units)
+  if (consumed.error) return res.status(consumed.status).json({ message: consumed.error, usage: consumed.usage })
+  const stream = openEventStream(res)
+  try {
+    await createReview({
+      name: project.name.trim(),
+      category: project.category || 'AI项目',
+      description: String(project.description || ''),
+      material: String(project.material || ''),
+      materialFiles: (Array.isArray(project.materialFiles) ? project.materialFiles : []).slice(0, 40).map((file) => ({ name: String(file?.name || '未命名文件'), content: String(file?.content || '').slice(0, 60000) })),
+    }, provider, (event) => stream.send(event), { images: sanitizeImages(project.images) })
+  } catch (error) {
+    console.error(error)
+    stream.send({ type: 'error', message: `AI评审失败：${error.message}` })
+  } finally {
+    stream.send({ type: 'done' })
+    stream.close()
+  }
+})
+
+// 流式项目助手：RAG 检索相关片段后逐字输出
+app.post('/api/assistant/stream', requireAuth, async (req, res) => {
+  const { project, question, messages, context, preferences, providerId = 'deepseek' } = req.body
+  if (!project?.id || !project?.name || !question?.trim()) return res.status(400).json({ message: '请选择项目并输入问题。' })
+  if (question.trim().length > 2000) return res.status(400).json({ message: '单次提问不能超过2000字。' })
+  const provider = await getAiProvider(providerId)
+  if (!provider.configured) return res.status(503).json({ message: `暂未开放${provider.label}，请联系管理员完成模型配置。` })
+  const effortUnits = { 快速响应: 1, 标准推理: 2, 深度分析: 3 }
+  const consumed = await consumeUsage(req.user.sub, effortUnits[preferences?.effort] || 2)
+  if (consumed.error) return res.status(consumed.status).json({ message: consumed.error, usage: consumed.usage })
+  const stream = openEventStream(res)
+  try {
+    const answer = await chatWithProject({ project, question: question.trim(), messages, context, preferences, provider, onEvent: (event) => stream.send(event) })
+    stream.send({ type: 'final', answer: { ...answer, usage: consumed.usage } })
+  } catch (error) {
+    console.error(error)
+    stream.send({ type: 'error', message: 'AI项目助手暂时无法回答，请稍后重试。' })
+  } finally {
+    stream.send({ type: 'done' })
+    stream.close()
+  }
+})
+
 app.post('/api/projects/:id/defense/analyze', requireAuth, async (req, res) => {
   const data = await readStore()
   const project = data.projects.find((item) => item.id === req.params.id && item.userId === req.user.sub)
@@ -434,11 +528,18 @@ app.post('/api/projects/:id/review', requireAuth, async (req, res) => {
   if (!provider.configured) return res.status(503).json({ message: `暂未开放${provider.label}，请联系管理员完成模型配置。` })
   const consumed = await consumeUsage(req.user.sub)
   if (consumed.error) return res.status(consumed.status).json({ message: consumed.error, usage: consumed.usage })
+  // stream=true 时以 SSE 推送 Agent 执行过程，最后推送保存后的项目
+  const stream = req.body.stream ? openEventStream(res) : null
   let review
   try {
-    review = await createReview(project, provider)
+    review = await createReview(project, provider, stream ? (event) => stream.send(event) : undefined)
   } catch (error) {
     console.error(error)
+    if (stream) {
+      stream.send({ type: 'error', message: `AI评审失败：${error.message}` })
+      stream.send({ type: 'done' })
+      return stream.close()
+    }
     return res.status(502).json({ message: `AI评审失败：${error.message}` })
   }
   const updated = await updateStore((store) => {
@@ -455,6 +556,11 @@ app.post('/api/projects/:id/review', requireAuth, async (req, res) => {
     target.updatedAt = now
     return target
   })
+  if (stream) {
+    stream.send({ type: 'project', project: updated })
+    stream.send({ type: 'done' })
+    return stream.close()
+  }
   res.json(updated)
 })
 

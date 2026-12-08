@@ -59,3 +59,26 @@ export async function updateStore(mutator) {
   await writeStore(data)
   return result
 }
+
+/**
+ * 集成状态（如 MCP 客户端接入记录）。使用独立的表按 key 存储，
+ * 避免 MCP 进程与 API 进程同时整体写入 app_state 时互相覆盖。
+ */
+async function integrationTable() {
+  const db = await openDatabase()
+  db.prepare('CREATE TABLE IF NOT EXISTS integrations (key TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)').run()
+  return db
+}
+export async function readIntegration(key) {
+  const db = await integrationTable()
+  const row = db.prepare('SELECT data FROM integrations WHERE key = ?').get(key)
+  return row ? JSON.parse(row.data) : null
+}
+export async function recordIntegration(key, patch) {
+  const db = await integrationTable()
+  const current = (await readIntegration(key)) || {}
+  const next = typeof patch === 'function' ? patch(current) : { ...current, ...patch }
+  db.prepare(`INSERT INTO integrations (key, data, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).run(key, JSON.stringify(next), new Date().toISOString())
+  return next
+}

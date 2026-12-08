@@ -4,6 +4,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  reactive,
   ref,
   watch,
 } from "vue";
@@ -42,6 +43,10 @@ import AppShell from "./AppShell.vue";
 import { syncWorkflowState } from "../projectStorage";
 import { api } from "../api";
 import ProjectContextBar from "./ProjectContextBar.vue";
+import AgentTrace from "./AgentTrace.vue";
+import { streamPost } from "../lib/sse";
+import { createTraceState, reduceTrace } from "../lib/trace";
+import { toast } from "../lib/toast";
 
 const props = defineProps({ user: Object, embedded: Boolean, project: Object });
 defineEmits(["navigate", "logout"]);
@@ -75,7 +80,20 @@ const uploadingNodeId = ref(null);
 let restoredViewport = null;
 let autoSaveTimer = null;
 let workflowReady = false;
-const supportedMaterialTypes = "DOCX, XLS/XLSX, Markdown, TXT";
+const supportedMaterialTypes = "DOCX, XLS/XLSX, Markdown, TXT, 界面截图(PNG/JPG)";
+const materialAccept = ".docx,.xls,.xlsx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp";
+// Agent 执行轨迹：由后端 SSE 事件驱动
+const trace = reactive(createTraceState());
+const traceOpen = ref(false);
+let runController = null;
+// 工作流节点类型 ↔ Agent 执行阶段，用于把真实执行进度映射回画布
+const nodeStages = {
+  input: ["index"],
+  process: ["index"],
+  knowledge: ["plan", "act"],
+  agent: ["act", "synthesize"],
+  output: ["verify"],
+};
 
 function cloneGraphValue(value) {
   return JSON.parse(JSON.stringify(value));
@@ -85,6 +103,9 @@ function uploadedFileName(file) {
 }
 function uploadedFileContent(file) {
   return typeof file === "object" && file?.content ? file.content : "";
+}
+function isUsableMaterial(file) {
+  return Boolean(uploadedFileContent(file) || file?.image);
 }
 function rememberAction(action) {
   history.value = [...history.value.slice(-39), cloneGraphValue(action)];
@@ -118,6 +139,10 @@ async function undoGraph() {
     );
     edges.value = [...edges.value, ...restoredEdges];
   }
+  if (action.type === "replace-graph") {
+    nodes.value = action.nodes;
+    edges.value = action.edges;
+  }
   if (action.type === "move-node")
     nodes.value = nodes.value.map((node) =>
       node.id === action.nodeId ? { ...node, position: action.position } : node,
@@ -136,6 +161,21 @@ function isEditableTarget(target) {
   );
 }
 function handleWorkflowShortcut(event) {
+  const mod = event.ctrlKey || event.metaKey;
+  if (mod && event.key === "Enter") {
+    event.preventDefault();
+    runWorkflow();
+    return;
+  }
+  if (mod && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    saveWorkflow();
+    return;
+  }
+  if (event.key === "Escape" && templatesOpen.value) {
+    templatesOpen.value = false;
+    return;
+  }
   if (isEditableTarget(event.target)) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
     event.preventDefault();
@@ -261,6 +301,78 @@ const nodes = ref([
     },
   },
 ]);
+const templatesOpen = ref(false);
+const arrow = { markerEnd: MarkerType.ArrowClosed };
+function templateNode(id, x, y, type, label, kind, description) {
+  return { id, type: "workflow", position: { x, y }, data: { label, kind, type, description, status: "idle", config: createConfig(type) } };
+}
+function templateEdges(pairs) {
+  return pairs.map(([a, b]) => ({ id: `e${a}-${b}`, source: a, target: b, ...arrow }));
+}
+const workflowTemplates = [
+  {
+    id: "standard",
+    name: "标准六维评审",
+    tag: "推荐",
+    description: "材料结构化与评分标准检索双路并行，Agent 汇总后生成完整报告。",
+    build: () => ({
+      nodes: [
+        templateNode("1", 40, 200, "input", "读取项目材料", "INPUT", "Word、Excel与Markdown材料"),
+        templateNode("2", 300, 55, "process", "材料结构化", "PARSER", "提取目标、技术与创新点"),
+        templateNode("3", 300, 345, "knowledge", "检索评分标准", "KNOWLEDGE", "竞赛规则与历史样例"),
+        templateNode("4", 575, 200, "agent", "AI评审Agent", "AGENT", "规划、评分与证据核验"),
+        templateNode("5", 850, 200, "output", "生成评审报告", "OUTPUT", "评分、风险与改进任务"),
+      ],
+      edges: templateEdges([["1", "2"], ["1", "3"], ["2", "4"], ["3", "4"], ["4", "5"]]),
+    }),
+  },
+  {
+    id: "quick",
+    name: "快速项目体检",
+    tag: "最快",
+    description: "三步直达：上传材料 → Agent 评审 → 报告，适合赛前快速自查。",
+    build: () => ({
+      nodes: [
+        templateNode("1", 60, 200, "input", "读取项目材料", "INPUT", "上传材料或填写仓库地址"),
+        templateNode("4", 380, 200, "agent", "AI评审Agent", "AGENT", "自主调用工具完成评分"),
+        templateNode("5", 700, 200, "output", "生成评审报告", "OUTPUT", "六维评分与改进清单"),
+      ],
+      edges: templateEdges([["1", "4"], ["4", "5"]]),
+    }),
+  },
+  {
+    id: "rubric",
+    name: "对标评分标准",
+    tag: "严格",
+    description: "先检索竞赛评分细则，再让 Agent 逐维度对标打分，突出证据链。",
+    build: () => ({
+      nodes: [
+        templateNode("1", 40, 200, "input", "读取项目材料", "INPUT", "作品说明与技术文档"),
+        templateNode("3", 320, 200, "knowledge", "检索评分细则", "KNOWLEDGE", "按维度扩展查询"),
+        templateNode("4", 600, 200, "agent", "对标评审Agent", "AGENT", "逐维度给分并引用原文"),
+        templateNode("5", 880, 200, "output", "生成证据报告", "OUTPUT", "证据链与核验结果"),
+      ],
+      edges: templateEdges([["1", "3"], ["3", "4"], ["4", "5"]]),
+    }),
+  },
+];
+async function applyTemplate(template) {
+  if (running.value) return;
+  rememberAction({ type: "replace-graph", nodes: nodes.value, edges: edges.value });
+  const graph = template.build();
+  nodes.value = graph.nodes;
+  edges.value = graph.edges;
+  selectedNodeId.value = null;
+  selectedEdgeId.value = null;
+  templatesOpen.value = false;
+  await nextTick();
+  setTimeout(() => flowInstance.value?.fitView({ padding: 0.15, duration: 320 }), 60);
+  toast.success(`已应用模板「${template.name}」`, "Ctrl/⌘+Z 可撤回");
+}
+function onPaletteCommand(event) {
+  if (event.detail === "run-workflow") runWorkflow();
+  if (event.detail === "save-workflow") saveWorkflow();
+}
 const edges = ref([
   { id: "e1-2", source: "1", target: "2", markerEnd: MarkerType.ArrowClosed },
   { id: "e1-3", source: "1", target: "3", markerEnd: MarkerType.ArrowClosed },
@@ -307,6 +419,7 @@ function restoreWorkflow() {
     restoredViewport = saved.viewport || null;
     latestReport.value = saved.latestReport || null;
     reviewResult.value = saved.reviewResult || null;
+    restoreTrace(reviewResult.value);
     reportReady.value = Boolean(latestReport.value && reviewResult.value);
     nodeIndex.value =
       Math.max(0, ...nodes.value.map((node) => Number(node.id) || 0)) + 1;
@@ -570,8 +683,22 @@ function canReadText(file) {
   const extension = fileExtension(file);
   return file.type.startsWith("text/") || ["txt", "md", "markdown", "json", "csv", "tsv", "js", "ts", "jsx", "tsx", "vue", "html", "css", "py", "java", "c", "cpp", "h", "hpp", "xml", "yaml", "yml", "sql"].includes(extension);
 }
+function isImageMaterial(file) {
+  return ["png", "jpg", "jpeg", "webp"].includes(fileExtension(file));
+}
 function isSupportedMaterial(file) {
-  return canReadText(file) || ["docx", "xls", "xlsx"].includes(fileExtension(file));
+  return canReadText(file) || isImageMaterial(file) || ["docx", "xls", "xlsx"].includes(fileExtension(file));
+}
+/** 截图在浏览器端压缩到最长边 1280px 的 JPEG，减小多模态请求体积 */
+async function compressImage(file) {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return canvas.toDataURL("image/jpeg", 0.82);
 }
 async function extractMaterialContent(file, offset, totalSize) {
   const extension = fileExtension(file);
@@ -601,7 +728,7 @@ async function uploadFiles(event, target = "files", useRelativePath = false) {
   if (!files.length || !nodeId) return;
   const unsupported = files.filter((file) => !isSupportedMaterial(file));
   if (unsupported.length) {
-    runMessage.value = `不支持${unsupported.map((file) => file.name).join("、")}，请上传DOCX、XLS/XLSX、MD或TXT文件`;
+    runMessage.value = `不支持${unsupported.map((file) => file.name).join("、")}，请上传DOCX、XLS/XLSX、MD、TXT或界面截图`;
     input.value = "";
     return;
   }
@@ -615,6 +742,12 @@ async function uploadFiles(event, target = "files", useRelativePath = false) {
   try {
     const uploadedFiles = [];
     for (const file of files) {
+      if (isImageMaterial(file)) {
+        const image = await compressImage(file);
+        offset += Math.max(1, file.size);
+        uploadedFiles.push({ name: file.name, type: "image/jpeg", size: file.size, readable: true, content: "", image });
+        continue;
+      }
       const content = await extractMaterialContent(file, offset, totalSize);
       offset += Math.max(1, file.size);
       uploadedFiles.push({
@@ -717,13 +850,47 @@ function updateSelected() {
       : node,
   );
 }
+/** 刷新页面后，用已保存的评审结果重建轨迹面板（结果、证据链与工具调用摘要） */
+function restoreTrace(result) {
+  if (!result?.agent) return;
+  Object.assign(trace, createTraceState(), {
+    review: result,
+    plan: result.agent.plan || [],
+    calls: (result.agent.toolCalls || []).map((call, index) => ({ id: `saved-${index}`, name: call.tool, args: call.args || {}, summary: call.summary })),
+    stages: Object.fromEntries(["index", "plan", "act", "synthesize", "verify"].map((key) => [key, { status: "done" }])),
+  });
+}
+function syncNodesWithStages() {
+  nodes.value = nodes.value.map((node) => {
+    const stages = (nodeStages[node.data.type] || []).map((key) => trace.stages[key]?.status);
+    const status = stages.includes("running")
+      ? "running"
+      : stages.length && stages.every((value) => value === "done")
+        ? "completed"
+        : node.data.status === "completed" && running.value ? "completed" : "idle";
+    return node.data.status === status ? node : { ...node, data: { ...node.data, status } };
+  });
+}
+function handleAgentEvent(event) {
+  reduceTrace(trace, event);
+  if (event.type === "stage") {
+    syncNodesWithStages();
+    const labels = { index: "构建RAG知识库", plan: "Agent制定评审计划", act: "Agent调用工具收集证据", synthesize: "流式生成结构化评审", verify: "护栏校验引用与分数", reflect: "Agent反思修正" };
+    if (event.status === "running") runMessage.value = `正在运行：${labels[event.stage] || event.stage}`;
+  } else if (event.type === "tool_call") {
+    runMessage.value = `Agent 正在调用工具：${event.name}`;
+  }
+}
+function stopWorkflow() {
+  runController?.abort();
+}
 async function runWorkflow() {
   if (running.value) return;
   const materials = nodes.value.flatMap((node) => [
     ...(node.data.config?.files || []),
     ...(node.data.config?.folderFiles || []),
   ]);
-  if (materials.length && !materials.some((file) => uploadedFileContent(file))) {
+  if (materials.length && !materials.some(isUsableMaterial)) {
     runMessage.value = "现有材料是旧版文件记录，仅保存了文件名。请删除后重新上传，系统提取正文后才能运行AI评审";
     return;
   }
@@ -735,76 +902,53 @@ async function runWorkflow() {
     runMessage.value = `暂未开放${provider?.label || "该模型"}，请联系管理员在后台完成配置`;
     return;
   }
-  try {
-    await api("/usage/consume", {
-      method: "POST",
-      body: JSON.stringify({ units: workflowUsageMultiplier.value }),
-    });
-  } catch (error) {
-    runMessage.value = error.message;
-    return;
-  }
+  Object.assign(trace, createTraceState());
+  traceOpen.value = true;
   running.value = true;
   reportReady.value = false;
-  const startedAt = performance.now();
-  for (let index = 0; index < nodes.value.length; index += 1) {
-    runMessage.value = `正在运行：${nodes.value[index].data.label}`;
-    nodes.value = nodes.value.map((node, nodeIndexValue) => ({
-      ...node,
-      data: {
-        ...node.data,
-        status:
-          nodeIndexValue < index
-            ? "completed"
-            : nodeIndexValue === index
-              ? "running"
-              : "idle",
-      },
-    }));
-    await new Promise((resolve) => setTimeout(resolve, 550));
-  }
-  nodes.value = nodes.value.map((node) => ({
-    ...node,
-    data: { ...node.data, status: "completed" },
-  }));
-  const duration = ((performance.now() - startedAt) / 1000).toFixed(1);
-  runMessage.value = "正在生成评审分析...";
+  nodes.value = nodes.value.map((node) => ({ ...node, data: { ...node.data, status: "idle" } }));
+  runController = new AbortController();
+  const images = materials.filter((file) => file?.image).map((file) => ({ name: uploadedFileName(file), dataUrl: file.image }));
   try {
-    const readableMaterials = materials.filter((file) => uploadedFileContent(file));
-    const materialText = readableMaterials
-      .map((file) => `【文件：${uploadedFileName(file)}】\n${uploadedFileContent(file)}`)
-      .join("\n\n");
-    const unreadableNames = materials
-      .filter((file) => !uploadedFileContent(file))
-      .map(uploadedFileName);
-    reviewResult.value = await api("/reviews/analyze", {
-      method: "POST",
-      body: JSON.stringify({
+    await streamPost(
+      "/reviews/agent",
+      {
         providerId,
+        units: workflowUsageMultiplier.value,
         project: {
           name: props.project?.name || "未命名项目",
           category: props.project?.category,
           description: props.project?.description,
-          material: materialText || props.project?.material || props.project?.description || "",
-          materialFiles: materials.map((file) => ({
-            name: uploadedFileName(file),
-            readable: Boolean(uploadedFileContent(file)),
-          })),
-          unreadableFiles: unreadableNames,
+          material: materials.some(uploadedFileContent) ? "" : props.project?.material || "",
+          materialFiles: materials
+            .filter(uploadedFileContent)
+            .map((file) => ({ name: uploadedFileName(file), content: uploadedFileContent(file) })),
+          images,
         },
-      }),
-    });
-    const modeLabel =
-      reviewResult.value.mode === "ai" ? "模型智能评审" : "规则辅助评审";
-    runMessage.value = `运行完成 · ${nodes.value.length}个节点 · ${duration}s · ${modeLabel}`;
+      },
+      handleAgentEvent,
+      runController.signal,
+    );
+    if (trace.error) throw new Error(trace.error.replace(/^AI评审失败：/, ""));
+    if (!trace.review) throw new Error("没有收到评审结果");
+    reviewResult.value = trace.review;
+    nodes.value = nodes.value.map((node) => ({ ...node, data: { ...node.data, status: "completed" } }));
+    const agent = trace.review.agent || {};
+    runMessage.value = `运行完成 · ${agent.toolCalls?.length || 0}次工具调用 · ${((agent.durationMs || 0) / 1000).toFixed(1)}s · 引用核验${trace.review.guard?.evidenceVerified ?? "-"}/${trace.review.guard?.evidenceTotal ?? "-"}`;
+    toast.success(`评审完成 · ${trace.review.total ?? "-"} 分`, `${agent.toolCalls?.length || 0} 次工具调用 · 引用核验 ${trace.review.guard?.evidenceVerified ?? "-"}/${trace.review.guard?.evidenceTotal ?? "-"}`);
     latestReport.value = buildReport();
     reportReady.value = true;
     saveWorkflow({ automatic: true, silent: true });
+    running.value = false;
     await exportReport(true);
   } catch (error) {
-    runMessage.value = `评审分析失败：${error.message}`;
+    runMessage.value = error.name === "AbortError" ? "已停止运行" : `评审分析失败：${error.message}`;
+    if (error.name === "AbortError") toast.info("已停止运行");
+    else toast.error("评审分析失败", error.message);
+    nodes.value = nodes.value.map((node) => node.data.status === "running" ? { ...node, data: { ...node.data, status: "idle" } } : node);
   } finally {
     running.value = false;
+    runController = null;
   }
 }
 async function exportReport(automatic = false) {
@@ -839,6 +983,9 @@ function buildReport() {
     dimensions: result.dimensions,
     findings: result.findings,
     nextSteps: result.nextSteps || [],
+    evidence: result.evidence || [],
+    guard: result.guard || null,
+    agent: result.agent || null,
     nodes: nodes.value.map((node) => ({
       name: node.data.label,
       type: node.data.kind,
@@ -894,11 +1041,16 @@ async function saveWorkflow(options = {}) {
     );
     await syncWorkflowState(props.user, props.project?.id, snapshot);
     autoSaveState.value = `已自动保存 ${savedAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
-    if (!options.silent && !options.automatic)
+    if (!options.silent && !options.automatic) {
       runMessage.value = `已保存 · ${savedAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+      toast.success("工作流已保存");
+    }
   } catch (error) {
     autoSaveState.value = "自动保存失败";
-    if (!options.silent) runMessage.value = `保存失败：${error.message}`;
+    if (!options.silent) {
+      runMessage.value = `保存失败：${error.message}`;
+      toast.error("保存失败", error.message);
+    }
   }
 }
 function scheduleAutoSave() {
@@ -936,11 +1088,13 @@ onMounted(() => {
   workflowReady = true;
   loadAiProviders();
   window.addEventListener("keydown", handleWorkflowShortcut);
+  window.addEventListener("projectlens:command", onPaletteCommand);
 });
 onBeforeUnmount(() => {
   window.clearTimeout(autoSaveTimer);
   if (workflowReady) saveWorkflow({ automatic: true, silent: true });
   window.removeEventListener("keydown", handleWorkflowShortcut);
+  window.removeEventListener("projectlens:command", onPaletteCommand);
 });
 </script>
 
@@ -991,12 +1145,17 @@ onBeforeUnmount(() => {
         ><button class="button button-ghost" @click="saveWorkflow()">
           <Save :size="16" />立即保存</button
         ><button
+          v-if="trace.calls.length || trace.review"
+          class="button button-ghost"
+          @click="traceOpen = !traceOpen"
+        >
+          <Sparkles :size="16" />{{ traceOpen ? "收起轨迹" : "Agent轨迹" }}</button
+        ><button
           class="button button-primary"
-          :disabled="running"
-          @click="runWorkflow"
+          @click="running ? stopWorkflow() : runWorkflow()"
         >
           <CircleStop v-if="running" :size="16" /><Play v-else :size="16" />{{
-            running ? "运行中" : "运行工作流"
+            running ? "停止运行" : "运行工作流"
           }}
         </button>
       </div>
@@ -1043,9 +1202,28 @@ onBeforeUnmount(() => {
         <div class="template-callout">
           <Sparkles :size="17" /><strong>从模板开始</strong>
           <p>使用经过验证的评审流程快速搭建。</p>
-          <button>浏览模板</button>
+          <button @click="templatesOpen = true">浏览模板</button>
         </div>
       </aside>
+      <Teleport to="body">
+        <Transition name="tpl">
+          <div v-if="templatesOpen" class="tpl-backdrop" @mousedown.self="templatesOpen = false">
+            <div class="tpl-modal" role="dialog" aria-modal="true" aria-label="工作流模板">
+              <header><div><small>WORKFLOW TEMPLATES</small><h3>从模板开始</h3><p>应用后会替换当前画布，可用 Ctrl/⌘+Z 撤回。</p></div><button class="tpl-close" aria-label="关闭" @click="templatesOpen = false">×</button></header>
+              <div class="tpl-grid">
+                <button v-for="template in workflowTemplates" :key="template.id" class="tpl-card" @click="applyTemplate(template)">
+                  <div class="tpl-mini"><i v-for="node in template.build().nodes" :key="node.id" :class="node.data.type" :style="{ left: (node.position.x / 10) + 'px', top: (node.position.y / 5) + 'px' }"></i></div>
+                  <span class="tpl-tag">{{ template.tag }}</span>
+                  <strong>{{ template.name }}</strong>
+                  <p>{{ template.description }}</p>
+                  <small>{{ template.build().nodes.length }} 个节点 · 点击应用</small>
+                </button>
+              </div>
+              <footer><span><kbd>⌘</kbd><kbd>↵</kbd> 运行</span><span><kbd>⌘</kbd><kbd>S</kbd> 保存</span><span><kbd>⌘</kbd><kbd>Z</kbd> 撤回</span><span><kbd>⌘</kbd><kbd>K</kbd> 命令面板</span></footer>
+            </div>
+          </div>
+        </Transition>
+      </Teleport>
       <main
         ref="flowCanvasRef"
         class="flow-canvas"
@@ -1171,6 +1349,12 @@ onBeforeUnmount(() => {
             class="connection-suggestion-path"
           />
         </svg>
+        <AgentTrace
+          v-if="traceOpen"
+          :state="trace"
+          :running="running"
+          @close="traceOpen = false"
+        />
         <div class="canvas-guide">
           <span>中键/右键平移</span><span>滚轮缩放</span
           ><span>左键从端点连接</span><span>Delete删除选中连线</span
@@ -1231,7 +1415,7 @@ onBeforeUnmount(() => {
                 ><input
                   type="file"
                   multiple
-                  accept=".docx,.xls,.xlsx,.txt,.md,.markdown"
+                  :accept="materialAccept"
                   :disabled="uploadingNodeId === selectedNode.id"
                   @change="uploadInputFiles($event, 'files')"
               /></label>
@@ -1265,7 +1449,7 @@ onBeforeUnmount(() => {
                   webkitdirectory
                   directory
                   multiple
-                  accept=".docx,.xls,.xlsx,.txt,.md,.markdown"
+                  :accept="materialAccept"
                   :disabled="uploadingNodeId === selectedNode.id"
                   @change="uploadInputFiles($event, 'folderFiles')"
               /></label>
@@ -1316,7 +1500,7 @@ onBeforeUnmount(() => {
               ><input
                 type="file"
                 multiple
-                accept=".docx,.xls,.xlsx,.txt,.md,.markdown"
+                :accept="materialAccept"
                 :disabled="uploadingNodeId === selectedNode.id"
                 @change="uploadKnowledgeFiles"
             /></label>

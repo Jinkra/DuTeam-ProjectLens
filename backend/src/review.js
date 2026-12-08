@@ -1,3 +1,5 @@
+import { runReviewAgent } from './ai/agent.js'
+
 const dimensions = [
   ['aiDepth', 'AI技术深度', 35],
   ['innovation', '创新性', 25],
@@ -124,12 +126,23 @@ async function aiReview(project, provider) {
 
 export { extractJson, prepareProject, reviewModel, validateReview }
 
-export async function createReview(project, provider) {
+/**
+ * 统一评审入口：默认走证据驱动 Agent（RAG + 工具调用 + 护栏校验）；
+ * Agent 失败时回退到单次结构化调用，保证评审一定有结果。
+ */
+export async function createReview(project, provider, emit, options = {}) {
   if (!provider?.configured) throw new Error('当前模型尚未配置，无法执行AI评审。')
   try {
-    return await aiReview(project, provider)
-  } catch (error) {
-    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('模型响应超时，请稍后重试或切换响应更快的模型。')
-    throw error
+    return await runReviewAgent(project, provider, emit, options)
+  } catch (agentError) {
+    console.warn('Agent review failed, fallback to single-shot review:', agentError.message)
+    emit?.({ type: 'guard', level: 'warning', message: `Agent 执行异常（${agentError.message}），已启用兜底评审` })
+    try {
+      const review = await aiReview(project, provider)
+      return { ...review, agent: { mode: 'fallback', error: agentError.message } }
+    } catch (error) {
+      if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('模型响应超时，请稍后重试或切换响应更快的模型。')
+      throw error
+    }
   }
 }

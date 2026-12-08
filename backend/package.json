@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/index.js",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "mcp": "node src/mcp-server.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

@@ -1,9 +1,10 @@
 import { readStore, updateStore } from './store.js'
 
 export const providerDefinitions = {
-  deepseek: { label: 'DeepSeek Auto', defaultBaseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat' },
-  chatgpt: { label: 'ChatGPT Auto', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini' },
-  qwen: { label: 'Qwen Auto', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModel: 'qwen-max' },
+  // visionModel：多模态截图评审；embeddingModel：RAG 稠密向量（留空则使用本地哈希向量）
+  deepseek: { label: 'DeepSeek Auto', defaultBaseUrl: 'https://api.deepseek.com/v1', defaultModel: 'deepseek-chat', defaultVisionModel: '', defaultEmbeddingModel: '' },
+  chatgpt: { label: 'ChatGPT Auto', defaultBaseUrl: 'https://api.openai.com/v1', defaultModel: 'gpt-4o-mini', defaultVisionModel: 'gpt-4o-mini', defaultEmbeddingModel: 'text-embedding-3-small' },
+  qwen: { label: 'Qwen Auto', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModel: 'qwen-max', defaultVisionModel: 'qwen-vl-max', defaultEmbeddingModel: 'text-embedding-v3' },
 }
 
 function normalizeProvider(id, value = {}) {
@@ -14,6 +15,8 @@ function normalizeProvider(id, value = {}) {
     baseUrl: String(value.baseUrl || definition.defaultBaseUrl).replace(/\/$/, ''),
     apiKey: String(value.apiKey || ''),
     model: String(value.model || definition.defaultModel),
+    visionModel: String(value.visionModel ?? definition.defaultVisionModel),
+    embeddingModel: String(value.embeddingModel ?? definition.defaultEmbeddingModel),
     enabled: value.enabled !== false,
   }
   provider.configured = Boolean(provider.enabled && provider.apiKey && provider.baseUrl && provider.model)
@@ -26,6 +29,9 @@ export function publicProvider(provider) {
     label: provider.label,
     baseUrl: provider.baseUrl,
     model: provider.model,
+    visionModel: provider.visionModel,
+    embeddingModel: provider.embeddingModel,
+    supportsVision: Boolean(provider.visionModel),
     enabled: provider.enabled,
     configured: provider.configured,
     keyPreview: provider.apiKey ? `${provider.apiKey.slice(0, 3)}••••${provider.apiKey.slice(-4)}` : '',
@@ -51,6 +57,8 @@ export async function saveAiProvider(id, changes) {
       baseUrl: String(changes.baseUrl || current.baseUrl).trim().replace(/\/$/, ''),
       apiKey: changes.apiKey === undefined || changes.apiKey === '' ? current.apiKey : String(changes.apiKey).trim(),
       model: String(changes.model || current.model).trim(),
+      visionModel: String(changes.visionModel ?? current.visionModel).trim(),
+      embeddingModel: String(changes.embeddingModel ?? current.embeddingModel).trim(),
       enabled: changes.enabled !== false,
     }
     return normalizeProvider(id, data.aiProviders[id])

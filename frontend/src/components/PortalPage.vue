@@ -1,7 +1,9 @@
 <script setup>
+import AiEngineSection from './AiEngineSection.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowRight, BarChart3, Blocks, Bot, Check, ChevronRight, CirclePlay, Crown, Database, FileOutput, FileSearch, FileText, FolderKanban, Gauge, GraduationCap, MessageCircleMore, MessageSquareText, Mic2, Settings, Sparkles, Trophy, Upload, UserRoundCheck, Users, Workflow } from 'lucide-vue-next'
+import { ArrowRight, BarChart3, Blocks, Bot, Check, ChevronRight, CirclePlay, Crown, Database, FileOutput, FileSearch, FileText, FolderKanban, Gauge, GraduationCap, Menu, X, LayoutGrid, MessageCircleMore, MessageSquareText, Mic2, Settings, Sparkles, Trophy, Upload, UserRoundCheck, Users, Workflow } from 'lucide-vue-next'
 import SiteFooter from './SiteFooter.vue'
+import PortalHero from './PortalHero.vue'
 
 defineProps({ user: Object })
 defineEmits(['auth', 'navigate'])
@@ -13,17 +15,57 @@ function stopShowcase() {
   if (showcaseTimer) window.clearInterval(showcaseTimer)
   showcaseTimer = null
 }
+const showcaseKey = ref(0)
 function startShowcase() {
   stopShowcase()
-  showcaseTimer = window.setInterval(() => { showcaseIndex.value = (showcaseIndex.value + 1) % 6 }, 3000)
+  showcaseKey.value += 1
+  showcaseTimer = window.setInterval(() => { showcaseIndex.value = (showcaseIndex.value + 1) % 6; showcaseKey.value += 1 }, 4200)
 }
 function selectShowcase(index) {
   showcaseIndex.value = index
   startShowcase()
 }
 
-onMounted(startShowcase)
-onBeforeUnmount(stopShowcase)
+const tourTabs = [
+  { label: '项目空间', desc: '一个项目一份上下文，材料、评审与训练记录集中沉淀。', icon: LayoutGrid },
+  { label: '工作流', desc: '拖拽节点编排评审流程，运行时节点状态实时联动。', icon: Workflow },
+  { label: '智能评审', desc: '六维加权评分，每条证据都回溯核验到材料原文。', icon: FileSearch },
+  { label: '迭代分析', desc: '对比历代评审版本，量化每一轮改进的真实效果。', icon: BarChart3 },
+  { label: '答辩教练', desc: '模拟评委逐题追问，从结构、证据、可信度给出反馈。', icon: Mic2 },
+  { label: '项目助手', desc: '基于项目知识库检索回答，并标注引用来源。', icon: MessageCircleMore },
+]
+const navLinks = [
+  { id: 'product-tour', label: '产品导览' },
+  { id: 'ai-engine', label: 'AI引擎' },
+  { id: 'product', label: '工具' },
+  { id: 'workspace-flow', label: '使用流程' },
+]
+const scrolled = ref(false)
+const menuOpen = ref(false)
+const activeSection = ref('')
+let sectionObserver = null
+let revealObserver = null
+const onScroll = () => { scrolled.value = window.scrollY > 12 }
+const scrollTop = () => window.scrollTo({ top: 0, behavior: 'smooth' })
+
+onMounted(() => {
+  startShowcase()
+  window.addEventListener('scroll', onScroll, { passive: true })
+  sectionObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) if (entry.isIntersecting) activeSection.value = entry.target.id
+  }, { rootMargin: '-45% 0px -50% 0px' })
+  navLinks.forEach((link) => { const el = document.getElementById(link.id); if (el) sectionObserver.observe(el) })
+  revealObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) if (entry.isIntersecting) { entry.target.classList.add('revealed'); revealObserver.unobserve(entry.target) }
+  }, { threshold: 0.12 })
+  document.querySelectorAll('.portal main > section:not(.ph)').forEach((el) => { el.classList.add('reveal'); revealObserver.observe(el) })
+})
+onBeforeUnmount(() => {
+  stopShowcase()
+  window.removeEventListener('scroll', onScroll)
+  sectionObserver?.disconnect()
+  revealObserver?.disconnect()
+})
 
 const tools = [
   { id: 'workflow', icon: Workflow, tone: 'blue', title: '节点式工作流', text: '拖拽材料、知识库、模型、评审与报告节点，连接成可运行的自动化流程。', meta: '可视化编排 · 单节点测试 · 操作撤回' },
@@ -65,11 +107,20 @@ const comparisonRows = [
 
 <template>
   <div class="portal portal-v2">
-    <header class="portal-nav shell-width"><button class="portal-logo" @click="$emit('navigate', 'portal')"><span><img src="/brand/brand-mark.png" alt="" /></span><strong>ProjectLens</strong><small>by DuTeam</small></button><nav><a href="#product">产品能力</a><a href="#workspace-flow">使用流程</a><button @click="$emit('navigate', 'pricing')">会员中心</button></nav><div class="portal-actions"><button class="button button-ghost admin-entry" title="进入管理后台" @click="$emit('navigate', 'admin')"><Settings :size="15" />管理后台</button><template v-if="!user"><button class="button button-ghost" @click="$emit('auth', 'login')">登录</button><button class="button button-primary" @click="$emit('auth', 'register')">免费注册<ArrowRight :size="15" /></button></template><button v-else class="button button-primary" @click="$emit('navigate', 'projects')">进入项目空间<ArrowRight :size="15" /></button></div></header>
+    <header class="pn" :class="{ scrolled, open: menuOpen }">
+      <div class="pn-inner shell-width">
+        <button class="portal-logo" @click="scrollTop"><span><img src="/brand/brand-mark.png" alt="" /></span><strong>ProjectLens</strong><small>by DuTeam</small></button>
+        <nav :class="{ open: menuOpen }" @click="menuOpen = false"><a v-for="link in navLinks" :key="link.id" :href="`#${link.id}`" :class="{ active: activeSection === link.id }">{{ link.label }}</a><button @click="$emit('navigate', 'pricing')">会员方案</button></nav>
+        <div class="portal-actions"><button class="button button-ghost admin-entry" title="进入管理后台" @click="$emit('navigate', 'admin')"><Settings :size="15" /></button><template v-if="!user"><button class="button button-ghost" @click="$emit('auth', 'login')">登录</button><button class="button button-primary" @click="$emit('auth', 'register')">免费注册<ArrowRight :size="15" /></button></template><button v-else class="button button-primary" @click="$emit('navigate', 'projects')">进入项目空间<ArrowRight :size="15" /></button><button class="pn-burger" :aria-expanded="menuOpen" aria-label="菜单" @click="menuOpen = !menuOpen"><X v-if="menuOpen" :size="20" /><Menu v-else :size="20" /></button></div>
+      </div>
+    </header>
 
     <main>
-      <section class="portal-hero portal-hero-v2 shell-width">
-        <div class="hero-copy"><div class="announcement"><span>2026</span>项目空间、四类AI工具与项目助手已上线<ChevronRight :size="14" /></div><h1>为一个项目，<br>建立专属的<br><em>AI工作流</em></h1><p>DuTeam ProjectLens面向大学生竞赛与课程项目。先创建项目，再在同一空间内编排工作流、完成智能评审、追踪改进效果并与Duts项目助手持续协作。</p><div class="hero-actions"><button class="button button-primary button-large" @click="user ? $emit('navigate', 'projects') : $emit('auth', 'register')"><FolderKanban :size="17" />{{ user ? '打开项目空间' : '免费创建项目' }}</button><button class="button button-ghost button-large" @click="user ? $emit('navigate', { page: 'assistant', selectProject: true }) : $emit('auth', 'login')"><CirclePlay :size="17" />体验Duts项目AI助手</button></div><div class="hero-proof"><span><Check :size="14" />项目数据按账号隔离</span><span><Check :size="14" />支持国内外多个模型</span><span><Check :size="14" />可导出PDF评审报告</span></div></div>
+      <PortalHero :user="user" @auth="(m) => $emit('auth', m)" @navigate="(t) => $emit('navigate', t)" />
+      <section id="product-tour" class="tour shell-width">
+        <div class="section-heading"><div><p class="kicker">PRODUCT TOUR</p><h2>六个界面，一个项目上下文</h2></div><p>点击标签切换预览，悬停可暂停自动轮播。</p></div>
+        <div class="tour-tabs" role="tablist" @mouseenter="stopShowcase" @mouseleave="startShowcase"><button v-for="(tab, index) in tourTabs" :key="tab.label" role="tab" :aria-selected="showcaseIndex === index" :class="{ active: showcaseIndex === index }" @click="selectShowcase(index)"><span class="tour-tab-icon"><component :is="tab.icon" :size="17" /></span><span class="tour-tab-text"><strong>{{ tab.label }}</strong><small>{{ tab.desc }}</small></span><i v-if="showcaseIndex === index" :key="showcaseKey"></i></button></div>
+
 
         <div class="hero-showcase" aria-label="ProjectLens产品功能预览" @mouseenter="stopShowcase" @mouseleave="startShowcase">
           <div class="showcase-slide" :class="{ active: showcaseIndex === 0 }" aria-label="项目空间预览"><div class="workspace-preview"><div class="workspace-preview-bar"><div><span><img src="/brand/brand-mark.png" alt="" /></span><div><small>当前项目</small><strong>DuTeam ProjectLens</strong></div></div><em>进行中</em></div><div class="workspace-preview-body"><aside><i></i><i></i><i></i><i></i></aside><div class="workspace-preview-main"><div class="workspace-preview-head"><div><small>PROJECT WORKSPACE</small><h2>项目改进工作区</h2></div><span>自动保存</span></div><div class="workspace-preview-tools"><article class="active"><span><Workflow :size="17" /></span><div><strong>节点式工作流</strong><small>5个节点 · 运行成功</small></div><Check :size="15" /></article><article><span><Blocks :size="17" /></span><div><strong>项目智能评审</strong><small>综合评分82 · 3项建议</small></div><ChevronRight :size="15" /></article><article><span><BarChart3 :size="17" /></span><div><strong>迭代效果分析</strong><small>当前版本较基准 +14分</small></div><ChevronRight :size="15" /></article><article><span><Bot :size="17" /></span><div><strong>AI答辩教练</strong><small>综合答辩 · 3题</small></div><ChevronRight :size="15" /></article><article class="assistant-preview-entry"><span><MessageCircleMore :size="17" /></span><div><strong>Duts项目助手</strong><small>项目知识库已同步 · 可连续对话</small></div><ChevronRight :size="15" /></article></div><div class="workspace-preview-foot"><span><FileOutput :size="15" />评审报告已就绪</span><span><Gauge :size="15" />本次用量3x</span></div></div></div></div></div>
@@ -90,6 +141,7 @@ const comparisonRows = [
 
       <section id="product" class="tool-section product-system shell-width"><div class="section-heading"><div><p class="kicker">PROJECT TOOLCHAIN</p><h2>围绕一个项目，完成四类关键工作</h2></div><p>用AI推进项目构建，所有工具共享项目上下文；Duts项目AI助手可随时基于项目资料继续对话。</p></div><div class="portal-tool-grid portal-tool-grid-v2"><button v-for="(tool, index) in tools" :key="tool.id" class="portal-tool-card" @click="user ? $emit('navigate', { page: tool.id, selectProject: true }) : $emit('auth', 'login')"><span class="tool-icon" :class="`tool-${tool.tone}`"><component :is="tool.icon" :size="22" /></span><span class="tool-card-index">0{{ index + 1 }}</span><h3>{{ tool.title }}</h3><p>{{ tool.text }}</p><div><small>{{ tool.meta }}</small><ArrowRight :size="17" /></div></button></div></section>
 
+      <AiEngineSection />
       <section class="feature-guide-section"><div class="shell-width"><div class="section-heading feature-guide-heading"><div><p class="kicker">WHAT EACH TOOL DELIVERS</p><h2>五项能力，分别解决什么问题</h2></div><p>每项能力都有明确的输入和结果，并且共享同一个项目空间，不需要在不同工具之间重复整理背景资料。</p></div><div class="feature-guide-table"><header><span>功能</span><span>解决的问题</span><span>你需要提供</span><span>最终得到</span></header><article v-for="item in featureGuide" :key="item.id"><span class="feature-guide-name"><i><component :is="item.icon" :size="20" /></i><strong>{{ item.title }}</strong></span><p>{{ item.purpose }}</p><div><b>输入</b><span>{{ item.input }}</span></div><div><b>产出</b><span>{{ item.output }}</span></div></article></div></div></section>
 
       <section id="workspace-flow" class="workspace-flow"><div class="shell-width workspace-flow-inner"><div class="workspace-flow-copy"><p class="kicker">ONE PROJECT, ONE CONTEXT</p><h2>从创建项目开始，结果持续沉淀。</h2><p>项目不是一次性表单，而是工作流、评审结果、版本变化和答辩训练的共同载体。每次操作都回到同一个项目空间。</p><button class="button button-primary" @click="user ? $emit('navigate', 'projects') : $emit('auth', 'register')">进入项目空间<ArrowRight :size="16" /></button></div><ol class="workspace-flow-steps"><li><b>01</b><div><strong>创建项目</strong><p>录入项目方向、简介与基础材料。</p></div></li><li><b>02</b><div><strong>选择工具</strong><p>进入工作流、评审、迭代分析或答辩教练。</p></div></li><li><b>03</b><div><strong>运行与改进</strong><p>查看证据、评分和建议，持续更新项目。</p></div></li><li><b>04</b><div><strong>沉淀成果</strong><p>导出评审报告，为答辩和复盘提供依据。</p></div></li></ol></div></section>

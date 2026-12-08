@@ -1,19 +1,40 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import PortalPage from './components/PortalPage.vue'
 import AuthModal from './components/AuthModal.vue'
-import ToolHub from './components/ToolHub.vue'
-import WorkflowStudio from './components/WorkflowStudio.vue'
-import ReviewTool from './components/ReviewTool.vue'
-import SubscriptionPage from './components/SubscriptionPage.vue'
-import AdminPage from './components/AdminPage.vue'
-import ProjectLibrary from './components/ProjectLibrary.vue'
 import AppShell from './components/AppShell.vue'
-import IterationAnalysis from './components/IterationAnalysis.vue'
-import DefenseCoach from './components/DefenseCoach.vue'
-import ProjectAssistant from './components/ProjectAssistant.vue'
-import WorkspaceProjects from './components/WorkspaceProjects.vue'
-import AccountMembership from './components/AccountMembership.vue'
+import PageSkeleton from './components/PageSkeleton.vue'
+import CommandPalette from './components/CommandPalette.vue'
+import { toast } from './lib/toast'
+import ToastHost from './components/ToastHost.vue'
+// 首屏只加载门户与外壳，其余页面按需加载（路由级代码分割），并在空闲时预取常用页面
+const lazy = (loader) => defineAsyncComponent({ loader, loadingComponent: PageSkeleton, delay: 120 })
+const pageLoaders = {
+  tools: () => import('./components/ToolHub.vue'),
+  workflow: () => import('./components/WorkflowStudio.vue'),
+  review: () => import('./components/ReviewTool.vue'),
+  pricing: () => import('./components/SubscriptionPage.vue'),
+  admin: () => import('./components/AdminPage.vue'),
+  library: () => import('./components/ProjectLibrary.vue'),
+  analysis: () => import('./components/IterationAnalysis.vue'),
+  coach: () => import('./components/DefenseCoach.vue'),
+  assistant: () => import('./components/ProjectAssistant.vue'),
+  projects: () => import('./components/WorkspaceProjects.vue'),
+  integrations: () => import('./components/IntegrationsPage.vue'),
+  membership: () => import('./components/AccountMembership.vue'),
+}
+const ToolHub = lazy(pageLoaders.tools)
+const WorkflowStudio = lazy(pageLoaders.workflow)
+const ReviewTool = lazy(pageLoaders.review)
+const SubscriptionPage = lazy(pageLoaders.pricing)
+const AdminPage = lazy(pageLoaders.admin)
+const ProjectLibrary = lazy(pageLoaders.library)
+const IterationAnalysis = lazy(pageLoaders.analysis)
+const DefenseCoach = lazy(pageLoaders.coach)
+const ProjectAssistant = lazy(pageLoaders.assistant)
+const WorkspaceProjects = lazy(pageLoaders.projects)
+const IntegrationsPage = lazy(pageLoaders.integrations)
+const AccountMembership = lazy(pageLoaders.membership)
 import { getActiveWorkspace, loadAccountProjects, refreshWorkspaceProjects, setActiveWorkspace } from './projectStorage'
 import { ArrowUp } from 'lucide-vue-next'
 import { initializeAliyunCaptcha } from './aliyunCaptcha'
@@ -28,7 +49,7 @@ const authOpen = ref(false)
 const authMode = ref('login')
 const postAuthPage = ref('tools')
 const requestedProjectTool = ref(null)
-const consolePages = new Set(['tools', 'projects', 'membership', 'workflow-projects', 'review-projects', 'workflow', 'review', 'analysis', 'coach', 'assistant'])
+const consolePages = new Set(['tools', 'projects', 'membership', 'workflow-projects', 'review-projects', 'workflow', 'review', 'analysis', 'coach', 'assistant', 'mcp', 'api'])
 const activeProject = ref(user.value ? getActiveWorkspace(user.value) : null)
 const showBackToTop = ref(false)
 let revealObserver = null
@@ -44,6 +65,8 @@ const consoleMeta = computed(() => ({
   analysis: { active: 'analysis', title: '迭代效果分析', subtitle: '对比评审版本，确认每次改进带来的真实变化。' },
   coach: { active: 'coach', title: 'AI答辩教练', subtitle: '模拟评委追问，训练清晰、可信、有证据的答辩表达。' },
   assistant: { active: 'assistant', title: 'Duts项目助手', subtitle: '基于当前项目资料进行连续对话与方案协作。' },
+  mcp: { active: 'mcp', title: 'MCP 开放集成', subtitle: '让 Claude、Cursor 等 AI 客户端直接调用 ProjectLens 评审能力。' },
+  api: { active: 'api', title: 'API 开放接口', subtitle: '通过 REST 与 SSE 接口把评审能力集成到你的系统。' },
 }[page.value]))
 
 function openAuth(mode = 'login') { authMode.value = mode; postAuthPage.value = page.value === 'pricing' ? 'pricing' : 'tools'; authOpen.value = true }
@@ -70,11 +93,11 @@ function navigate(target) {
   if (['workflow-projects', 'review-projects'].includes(target)) target = 'projects'
   if (selectProject && ['workflow', 'review', 'analysis', 'coach', 'assistant'].includes(target)) {
     requestedProjectTool.value = target
-    if (!loadAccountProjects('workspace', user.value).length) window.alert('请先创建项目，再使用该项目工具。')
+    if (!loadAccountProjects('workspace', user.value).length) toast.info('请先创建项目', '创建后即可使用该项目工具')
     target = 'projects'
   } else if (['workflow', 'review', 'analysis', 'coach', 'assistant'].includes(target) && !activeProject.value) {
     requestedProjectTool.value = target
-    window.alert('请先创建项目，再使用该项目工具。')
+    toast.info('请先创建项目', '创建后即可使用该项目工具')
     target = 'projects'
   } else if (target === 'projects') requestedProjectTool.value = null
   page.value = target
@@ -125,6 +148,8 @@ onMounted(() => {
   syncBackToTop()
   initializeAliyunCaptcha().catch((error) => console.error(error))
   nextTick(setupRevealAnimations)
+  // 登录用户在浏览器空闲时预取高频页面，兼顾首屏体积与切换速度
+  if (token.value) (window.requestIdleCallback || ((fn) => setTimeout(fn, 1500)))(() => ['tools', 'projects', 'workflow', 'assistant'].forEach((key) => pageLoaders[key]()))
 })
 onBeforeUnmount(() => {
   window.removeEventListener('storage', syncSession)
@@ -142,7 +167,7 @@ onBeforeUnmount(() => {
       <PortalPage v-if="page === 'portal'" :user="user" @auth="openAuth" @navigate="navigate" />
       <AppShell v-else-if="isConsolePage" :user="user" v-bind="consoleMeta" @navigate="navigate" @logout="logout">
         <Transition name="console-content" mode="out-in">
-          <div :key="page" class="console-content-page">
+          <div :key="`${page}-${activeProject?.id || 'none'}`" class="console-content-page">
             <ToolHub v-if="page === 'tools'" embedded :user="user" @navigate="navigate" @logout="logout" />
             <WorkspaceProjects v-else-if="page === 'projects'" :user="user" :requested-tool="requestedProjectTool" @navigate="navigate" />
             <AccountMembership v-else-if="page === 'membership'" :user="user" @navigate="navigate" />
@@ -152,6 +177,7 @@ onBeforeUnmount(() => {
             <ReviewTool v-else-if="page === 'review'" embedded :user="user" :project="activeProject" @navigate="navigate" @logout="logout" />
             <IterationAnalysis v-else-if="page === 'analysis'" embedded :user="user" :project="activeProject" @navigate="navigate" @logout="logout" />
             <DefenseCoach v-else-if="page === 'coach'" embedded :user="user" :project="activeProject" @navigate="navigate" @logout="logout" />
+            <IntegrationsPage v-else-if="page === 'mcp' || page === 'api'" :view="page" :user="user" @navigate="navigate" />
             <ProjectAssistant v-else-if="page === 'assistant'" :user="user" :project="activeProject" @navigate="navigate" />
           </div>
         </Transition>
@@ -160,6 +186,8 @@ onBeforeUnmount(() => {
       <AdminPage v-else-if="page === 'admin'" :user="user" @navigate="navigate" @logout="logout" @authenticated="adminAuthenticated" />
     </div>
   </Transition>
+  <CommandPalette :user="token ? user : null" :page="page" @navigate="navigate" @logout="logout" />
+  <ToastHost />
   <AuthModal v-if="authOpen" :initial-mode="authMode" @close="authOpen = false" @authenticated="authenticated" />
   <div id="aliyun-captcha-element" class="aliyun-captcha-element" aria-hidden="true"></div>
   <button id="aliyun-captcha-trigger" class="aliyun-captcha-trigger" type="button" tabindex="-1" aria-hidden="true"></button>
