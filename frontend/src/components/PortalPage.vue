@@ -36,8 +36,8 @@ const tourTabs = [
 ]
 const navLinks = [
   { id: 'product-tour', label: '产品导览' },
-  { id: 'ai-engine', label: 'AI引擎' },
   { id: 'product', label: '工具' },
+  { id: 'ai-engine', label: 'AI引擎' },
   { id: 'workspace-flow', label: '使用流程' },
 ]
 const scrolled = ref(false)
