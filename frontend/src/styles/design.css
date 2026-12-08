@@ -484,3 +484,8 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
 .coach-setup .button-wide { height: 50px; }
 .coach-start { min-height: 0 !important; height: auto !important; align-content: start !important; margin-top: 8px; }
 .coach-intro, .coach-setup { min-height: 0 !important; height: auto !important; }
+
+/* 品牌版本标签：实心黑胶囊（深色侧栏反色） */
+.brand-version { display: inline-flex; align-items: center; height: 18px; margin-left: 7px; padding: 0 8px; border-radius: 999px; font-family: inherit; font-size: 11px; font-weight: 600; font-style: normal; line-height: 1; letter-spacing: .01em; color: #fff; background: #111827; border: 0; }
+.lens-logo .brand-version { color: #0f1224; background: #fff; }
+.portal-logo .brand-version { margin-right: 4px; }

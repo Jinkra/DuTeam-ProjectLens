@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
     <aside class="lens-sidebar" :aria-label="'主导航'">
       <div class="lens-brand">
         <button class="lens-logo" title="工具中心" @click="$emit('navigate', 'tools')">
-          <span><img src="/brand/brand-mark.png" alt="" /></span><strong>ProjectLens</strong>
+          <span><img src="/brand/brand-mark.png" alt="" /></span><strong>ProjectLens</strong><em class="brand-version">2.0</em>
         </button>
         <button class="lens-icon-button lens-collapse" :title="collapsed ? '展开侧边栏 (⌘B)' : '收起侧边栏 (⌘B)'" :aria-label="collapsed ? '展开侧边栏' : '收起侧边栏'" @click="toggleCollapsed">
           <PanelLeftOpen v-if="collapsed" :size="17" /><PanelLeftClose v-else :size="17" />
@@ -237,7 +237,7 @@ onBeforeUnmount(() => {
 /* 折叠态：只保留图标，悬停出现提示 */
 .sidebar-collapsed .lens-sidebar { padding: 16px 12px; }
 .sidebar-collapsed .lens-brand { flex-direction: column; gap: 10px; }
-.sidebar-collapsed .lens-logo strong, .sidebar-collapsed .lens-search span, .sidebar-collapsed .lens-search kbd, .sidebar-collapsed .lens-project-text, .sidebar-collapsed .lens-project > svg,
+.sidebar-collapsed .lens-logo strong, .sidebar-collapsed .lens-logo .brand-version, .sidebar-collapsed .lens-search span, .sidebar-collapsed .lens-search kbd, .sidebar-collapsed .lens-project-text, .sidebar-collapsed .lens-project > svg,
 .sidebar-collapsed .lens-nav span, .sidebar-collapsed .lens-plan-text, .sidebar-collapsed .lens-user-text, .sidebar-collapsed .lens-user .lens-icon-button:first-of-type { display: none; }
 .sidebar-collapsed .lens-nav p { height: 1px; margin: 10px 8px; overflow: hidden; color: transparent; background: rgba(255, 255, 255, 0.08); }
 .sidebar-collapsed .lens-search, .sidebar-collapsed .lens-nav button { justify-content: center; padding: 0; }

@@ -109,7 +109,7 @@ const comparisonRows = [
   <div class="portal portal-v2">
     <header class="pn" :class="{ scrolled, open: menuOpen }">
       <div class="pn-inner shell-width">
-        <button class="portal-logo" @click="scrollTop"><span><img src="/brand/brand-mark.png" alt="" /></span><strong>ProjectLens</strong><small>by DuTeam</small></button>
+        <button class="portal-logo" @click="scrollTop"><span><img src="/brand/brand-mark.png" alt="" /></span><strong>ProjectLens</strong><em class="brand-version">2.0</em><small>by DuTeam</small></button>
         <nav :class="{ open: menuOpen }" @click="menuOpen = false"><a v-for="link in navLinks" :key="link.id" :href="`#${link.id}`" :class="{ active: activeSection === link.id }">{{ link.label }}</a><button @click="$emit('navigate', 'pricing')">会员方案</button></nav>
         <div class="portal-actions"><button class="button button-ghost admin-entry" title="进入管理后台" @click="$emit('navigate', 'admin')"><Settings :size="15" /></button><template v-if="!user"><button class="button button-ghost" @click="$emit('auth', 'login')">登录</button><button class="button button-primary" @click="$emit('auth', 'register')">免费注册<ArrowRight :size="15" /></button></template><button v-else class="button button-primary" @click="$emit('navigate', 'projects')">进入项目空间<ArrowRight :size="15" /></button><button class="pn-burger" :aria-expanded="menuOpen" aria-label="菜单" @click="menuOpen = !menuOpen"><X v-if="menuOpen" :size="20" /><Menu v-else :size="20" /></button></div>
       </div>
