@@ -44,12 +44,13 @@ const user = ref(JSON.parse(localStorage.getItem('projectlens_user') || 'null'))
 const requestedAdmin = window.location.pathname === '/admin'
 const requestedPage = window.location.hash.replace(/^#/, '')
 const publicPages = ['portal', 'pricing']
-const page = ref(requestedAdmin ? 'admin' : requestedPage === 'pricing' ? 'pricing' : token.value && requestedPage ? requestedPage : 'portal')
+
 const authOpen = ref(false)
 const authMode = ref('login')
 const postAuthPage = ref('tools')
 const requestedProjectTool = ref(null)
 const consolePages = new Set(['tools', 'projects', 'membership', 'workflow-projects', 'review-projects', 'workflow', 'review', 'analysis', 'coach', 'assistant', 'mcp', 'api'])
+const page = ref(requestedAdmin ? 'admin' : requestedPage === 'pricing' ? 'pricing' : token.value && consolePages.has(requestedPage) ? requestedPage : 'portal')
 const activeProject = ref(user.value ? getActiveWorkspace(user.value) : null)
 const showBackToTop = ref(false)
 let revealObserver = null

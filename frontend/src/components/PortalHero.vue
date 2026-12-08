@@ -59,8 +59,8 @@ function run() {
 const stats = [
   { label: '六维评审维度', value: 6, suffix: '' },
   { label: 'Agent 可调用工具', value: 6, suffix: '' },
-  { label: '首屏 JS 体积下降', value: 66, suffix: '%' },
-  { label: '编造引用拦截', value: 100, suffix: '%' },
+  { label: '主流大模型可切换', value: 3, suffix: '' },
+  { label: '答辩训练题库', value: 3, suffix: '套' },
 ]
 const techs = ['DeepSeek', '通义千问', 'OpenAI', 'Function Calling', 'SSE 流式', 'BM25 + Embedding', 'RRF 融合', 'MCP 协议', 'Vision 多模态', 'Web Speech', 'Vue 3', 'Express 5']
 const counters = ref(stats.map(() => 0))
