@@ -465,3 +465,22 @@ html { scroll-behavior: smooth; scroll-padding-top: 80px; }
 .admin-profile small { font-size: 11.5px !important; }
 .admin-profile button { display: grid !important; flex: none; place-items: center; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; }
 .admin-profile button:hover { color: #fff !important; background: rgba(255, 255, 255, 0.08) !important; }
+
+/* 答辩教练：左侧介绍卡片补齐内边距与描边，与右侧设置卡片等高对齐 */
+.coach-start { align-items: stretch !important; }
+.coach-intro { display: flex !important; flex-direction: column; justify-content: center; padding: 36px 40px !important; border: 1px solid var(--line) !important; }
+.coach-intro > span { width: 52px !important; height: 52px !important; margin-bottom: 20px !important; display: grid !important; place-items: center; }
+.coach-intro .kicker { margin: 0 0 6px !important; }
+.coach-intro h2 { font-size: 30px !important; line-height: 1.3; margin: 0 0 12px !important; }
+.coach-intro > p:not(.kicker) { margin: 0 0 18px !important; color: var(--muted) !important; font-size: 14.5px; line-height: 1.75; }
+.coach-flow-preview { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: #94a3b8; font-size: 12.5px; }
+.coach-flow-preview span { display: inline-flex; gap: 6px; align-items: center; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; color: #475569; background: #fff; }
+.coach-flow-preview b { color: var(--brand-600); font-family: ui-monospace, Menlo, Consolas, monospace; }
+.coach-setup { display: flex !important; flex-direction: column; justify-content: center; gap: 18px; padding: 32px 36px !important; }
+.coach-setup > * { flex: none; margin: 0 !important; }
+.coach-setup .setup-heading { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.coach-setup label { display: grid; gap: 8px; }
+.coach-setup select { height: 46px; }
+.coach-setup .button-wide { height: 50px; }
+.coach-start { min-height: 0 !important; height: auto !important; align-content: start !important; margin-top: 8px; }
+.coach-intro, .coach-setup { min-height: 0 !important; height: auto !important; }
