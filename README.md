@@ -191,8 +191,13 @@ curl -N -X POST 'http://localhost:4100/api/projects/<id>/review' \
 需要 **Node.js 22 或更高版本**（`better-sqlite3@13` 的要求）。使用 nvm 时：
 
 ```bash
+# macOS / Linux（nvm）
 nvm install 22 && nvm alias default 22
+# Windows（nvm-windows，或直接从 nodejs.org 安装 22 LTS）
+nvm install 22 && nvm use 22
 ```
+
+> 支持 Windows 10/11（x64）与 macOS（Apple Silicon / Intel），浏览器建议 Chrome、Edge、Safari 最新版。依赖中的原生模块（`better-sqlite3`、Rollup）均提供两个平台的预编译包；**请不要把一台电脑上的 `node_modules` 复制到另一台电脑**，换设备后删除 `node_modules` 并执行 `npm ci`。
 
 ```bash
 git clone https://github.com/Jinkra/DuTeam-ProjectLens.git

@@ -140,8 +140,7 @@ async function undoGraph() {
     edges.value = [...edges.value, ...restoredEdges];
   }
   if (action.type === "replace-graph") {
-    nodes.value = action.nodes;
-    edges.value = action.edges;
+    setGraph(action.nodes, action.edges);
   }
   if (action.type === "move-node")
     nodes.value = nodes.value.map((node) =>
@@ -212,16 +211,16 @@ function createConfig(type) {
     return {
       ...common,
       providerId: "deepseek",
-      reasoningLevel: "balanced",
-      usageMultiplier: 2,
+      reasoningLevel: "fast",
+      usageMultiplier: 1,
       temperature: 0.3,
     };
   if (type === "process")
     return {
       ...common,
       providerId: "deepseek",
-      reasoningLevel: "deep",
-      usageMultiplier: 3,
+      reasoningLevel: "fast",
+      usageMultiplier: 1,
       rubric: "AI竞赛六维评分",
       strictness: "balanced",
     };
@@ -356,12 +355,49 @@ const workflowTemplates = [
     }),
   },
 ];
+/**
+ * 节点尚未完成测量时，流程图组件会丢弃引用它们的连线；
+ * 因此先放节点，待节点初始化完成后再放入连线。
+ */
+let pendingEdges = null;
+function setGraph(nextNodes, nextEdges) {
+  nodes.value = nextNodes;
+  edges.value = [];
+  pendingEdges = nextEdges;
+  let tries = 0;
+  const retry = () => {
+    if (!pendingEdges) return;
+    flushPendingEdges();
+    if (pendingEdges && tries++ < 30) requestAnimationFrame(retry);
+  };
+  requestAnimationFrame(retry);
+}
+function flushPendingEdges() {
+  if (!pendingEdges) return;
+  const ready = document.querySelectorAll(".flow-canvas .vue-flow__node").length >= nodes.value.length;
+  if (!ready) return;
+  edges.value = pendingEdges;
+  pendingEdges = null;
+}
+/** 旧数据连线丢失时，按横向分列把相邻两列节点依次连起来 */
+function inferEdges(list) {
+  const columns = [];
+  [...list].sort((a, b) => a.position.x - b.position.x).forEach((node) => {
+    const col = columns.find((c) => Math.abs(c.x - node.position.x) < 120);
+    if (col) col.nodes.push(node); else columns.push({ x: node.position.x, nodes: [node] });
+  });
+  const result = [];
+  for (let i = 0; i < columns.length - 1; i++)
+    for (const a of columns[i].nodes)
+      for (const b of columns[i + 1].nodes)
+        result.push({ id: `e${a.id}-${b.id}`, source: a.id, target: b.id, markerEnd: MarkerType.ArrowClosed });
+  return result;
+}
 async function applyTemplate(template) {
   if (running.value) return;
   rememberAction({ type: "replace-graph", nodes: nodes.value, edges: edges.value });
   const graph = template.build();
-  nodes.value = graph.nodes;
-  edges.value = graph.edges;
+  setGraph(graph.nodes, graph.edges);
   selectedNodeId.value = null;
   selectedEdgeId.value = null;
   templatesOpen.value = false;
@@ -415,7 +451,10 @@ function restoreWorkflow() {
         },
       },
     }));
-    edges.value = saved.edges.map((edge) => ({ ...edge, animated: false }));
+    const savedEdges = saved.edges.length || nodes.value.length < 2
+      ? saved.edges.map((edge) => ({ ...edge, animated: false }))
+      : inferEdges(nodes.value);
+    setGraph(nodes.value, savedEdges);
     restoredViewport = saved.viewport || null;
     latestReport.value = saved.latestReport || null;
     reviewResult.value = saved.reviewResult || null;
@@ -434,7 +473,7 @@ function restoreWorkflow() {
   }
 }
 
-restoreWorkflow();
+if (!restoreWorkflow()) setGraph(nodes.value, edges.value);
 
 const palette = [
   { kind: "input", label: "文件输入", desc: "读取项目材料", icon: Upload },
@@ -533,6 +572,9 @@ function connectionReason(connection) {
 }
 
 function isValidConnection(connection) {
+  // 新版流程图组件在载入/替换连线时也会逐条调用本校验（此时没有正在拖拽的连线）：
+  // 已存在的连线不能被“重复连接”规则误杀，否则整张图的连线都会被丢弃。
+  if (!connectionActive.value) return true;
   return !connectionReason(connection);
 }
 
@@ -1250,9 +1292,11 @@ onBeforeUnmount(() => {
           :is-valid-connection="isValidConnection"
           :connection-radius="28"
           :delete-key-code="[]"
-          :pan-on-drag="[1, 2]"
+          :pan-on-drag="true"
+          color-mode="light"
           fit-view-on-init
           @init="onFlowInit"
+          @nodes-initialized="flushPendingEdges"
           @move="connectionActive && refreshConnectionSuggestions()"
           @connect="onConnect"
           @connect-start="onConnectStart"
@@ -1356,7 +1400,7 @@ onBeforeUnmount(() => {
           @close="traceOpen = false"
         />
         <div class="canvas-guide">
-          <span>中键/右键平移</span><span>滚轮缩放</span
+          <span>拖动空白处平移</span><span>滚轮缩放</span
           ><span>左键从端点连接</span><span>Delete删除选中连线</span
           ><span>Ctrl+Z撤回</span>
         </div>

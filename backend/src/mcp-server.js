@@ -53,7 +53,7 @@ async function loadProjectDir(root) {
     const content = await readFile(file, 'utf8')
     total += content.length
     if (total > MAX_TOTAL) break
-    documents.push({ name: path.relative(resolved, file), content })
+    documents.push({ name: path.relative(resolved, file).split(path.sep).join('/'), content })
   }
   return { name: path.basename(resolved), documents }
 }

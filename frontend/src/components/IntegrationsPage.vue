@@ -3,7 +3,7 @@
  * 接口协议：MCP 开放集成（接入状态 + 客户端配置 + 工具说明）与 API 开放接口（鉴权 + 接口目录 + 在线调试）。
  */
 import { computed, onMounted, ref } from 'vue'
-import { Check, ChevronDown, Copy, Eye, EyeOff, KeyRound, LoaderCircle, Play, Plug, RefreshCw, Terminal } from 'lucide-vue-next'
+import { Check, ChevronDown, Copy, Eye, EyeOff, KeyRound, LoaderCircle, Play, Plug, RefreshCw, ShieldCheck, Terminal, TriangleAlert } from 'lucide-vue-next'
 import { api, API_BASE } from '../api'
 import { toast } from '../lib/toast'
 
@@ -132,11 +132,25 @@ const sseEvents = ['stage', 'plan', 'tool_call', 'tool_result', 'thought', 'draf
       <section class="intg-card intg-flow">
         <article class="intg-step">
           <header><b>1</b><div><h3>生成访问密钥</h3><p>密钥代表你的账号，只显示一次，请妥善保存。</p></div></header>
-          <div v-if="newKey" class="intg-key-new"><code>{{ newKey }}</code><button class="button button-primary" @click="copy(newKey, '访问密钥')"><Copy :size="14" />复制</button></div>
-          <p v-else-if="mcp.key" class="intg-key-meta"><KeyRound :size="14" />已生成 <code>{{ mcp.key.preview }}</code> · {{ timeText(mcp.key.createdAt) }}</p>
-          <div class="intg-key-actions">
-            <button class="button" :class="mcp.key ? 'button-ghost' : 'button-primary'" :disabled="keyBusy" @click="createKey"><LoaderCircle v-if="keyBusy" class="spin" :size="14" /><KeyRound v-else :size="14" />{{ mcp.key ? '重新生成' : '生成密钥' }}</button>
-            <button v-if="mcp.key" class="button button-ghost intg-danger" @click="revokeKey">撤销</button>
+          <div v-if="newKey" class="kv kv-new">
+            <div class="kv-field"><KeyRound :size="15" /><code>{{ newKey }}</code><button class="kv-copy" title="复制密钥" @click="copy(newKey, '访问密钥')"><Copy :size="14" />复制</button></div>
+            <p class="kv-warn"><TriangleAlert :size="13" />关闭页面后将无法再次查看，请立即复制保存</p>
+          </div>
+          <div v-else-if="mcp.key" class="kv">
+            <div class="kv-field"><ShieldCheck :size="15" class="kv-ok" /><code>{{ mcp.key.preview }}</code><span class="kv-tag">有效</span></div>
+            <p class="kv-meta">创建于 {{ timeText(mcp.key.createdAt) }}</p>
+          </div>
+          <div v-else class="kv kv-empty">
+            <span class="kv-icon"><KeyRound :size="18" /></span>
+            <p>还没有访问密钥</p>
+          </div>
+          <div class="kv-actions">
+            <button v-if="!mcp.key" class="button button-primary" :disabled="keyBusy" @click="createKey"><LoaderCircle v-if="keyBusy" class="spin" :size="14" /><KeyRound v-else :size="14" />生成密钥</button>
+            <template v-else>
+              <button class="kv-link" :disabled="keyBusy" @click="createKey"><LoaderCircle v-if="keyBusy" class="spin" :size="13" /><RefreshCw v-else :size="13" />重新生成</button>
+              <span class="kv-sep"></span>
+              <button class="kv-link danger" @click="revokeKey">撤销密钥</button>
+            </template>
           </div>
         </article>
         <article class="intg-step wide">
@@ -282,10 +296,24 @@ code { padding: 1px 6px; border-radius: 6px; color: var(--brand-700); font-size:
 .intg-step .intg-code { margin: 0; }
 .intg-step .intg-file { margin: 0; }
 .intg-step .button { justify-self: start; min-height: 34px; font-size: 13px; }
-.intg-key-new { display: grid; gap: 8px; padding: 12px; border: 1px solid #fde68a; border-radius: 12px; background: #fffbeb; }
-.intg-key-new code { overflow-wrap: anywhere; color: #92400e; background: none; padding: 0; font-size: 12px; }
-.intg-key-meta { display: flex; gap: 6px; align-items: center; margin: 0; color: var(--muted); font-size: 12.5px; }
-.intg-key-actions { display: flex; gap: 8px; }
+.kv { display: grid; gap: 8px; }
+.kv-field { display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 0 6px 0 14px; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); background: var(--surface-2, #f8fafc); }
+.kv-field code { flex: 1; min-width: 0; overflow: hidden; padding: 0; color: var(--ink, #0f172a); font: 500 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; background: none; }
+.kv-new .kv-field { border-color: var(--brand-100); background: var(--brand-50); color: var(--brand-600); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-50) 70%, transparent); }
+.kv-copy { display: inline-flex; flex: none; gap: 5px; align-items: center; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; color: #fff; font-size: 12.5px; background: var(--brand-600); cursor: pointer; }
+.kv-copy:hover { filter: brightness(1.08); }
+.kv-warn, .kv-meta { display: flex; gap: 6px; align-items: center; margin: 0; padding-left: 2px; color: var(--muted); font-size: 12px; }
+.kv-warn { color: #b45309; }
+.kv-ok { color: #16a34a; }
+.kv-tag { flex: none; margin-right: 8px; padding: 2px 8px; border-radius: 999px; color: #15803d; font-size: 11.5px; background: #dcfce7; }
+.kv-empty { justify-items: center; gap: 6px; padding: 18px 12px; border: 1px dashed var(--line); border-radius: 12px; text-align: center; }
+.kv-empty p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.kv-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: var(--brand-600); background: var(--brand-50); }
+.kv-actions { display: flex; gap: 10px; align-items: center; }
+.kv-link { display: inline-flex; gap: 5px; align-items: center; padding: 0; border: 0; color: var(--muted); font-size: 12.5px; background: none; cursor: pointer; }
+.kv-link:hover { color: var(--brand-600); }
+.kv-link.danger:hover { color: #dc2626; }
+.kv-sep { width: 1px; height: 12px; background: var(--line); }
 .intg-danger:hover:not(:disabled) { border-color: #fecaca !important; color: #dc2626 !important; background: #fef2f2 !important; }
 .intg-prompts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .intg-prompts li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 9px 12px; border-radius: 10px; color: var(--ink-2); font-size: 13px; background: var(--canvas); }

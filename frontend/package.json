@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@vitejs/plugin-vue": "^6.0.2",
-    "@xyflow/vue": "2.0.0-next.0",
+    "@xyflow/vue": "2.0.3",
     "dompurify": "^3.4.18",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
