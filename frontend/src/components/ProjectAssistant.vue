@@ -218,6 +218,9 @@ async function sendMessage(text = input.value) {
       },
       (event) => {
         if (event.type === "retrieval") retrievalHits.value = event.hits;
+        else if (event.type === "draft_reset") {
+          if (added) messages.value[messages.value.length - 1].content = "";
+        }
         else if (event.type === "token") {
           if (!added) {
             messages.value.push(assistantMessage);

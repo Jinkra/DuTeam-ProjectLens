@@ -80,8 +80,8 @@ function reviewModel(provider) {
 }
 
 const reviewAttempts = [
-  { maxTokens: 3200, compact: false },
-  { maxTokens: 5000, compact: true },
+  { maxTokens: 8000, compact: false },
+  { maxTokens: 8000, compact: true },
 ]
 
 async function requestReview(project, provider, attempt = 0) {

@@ -112,6 +112,7 @@ async function projectFromArgs(user, args) {
       description: project.description || '',
       material: project.material || project.description || '',
       materialFiles: Array.isArray(project.materialFiles) ? project.materialFiles : [],
+      workspaceState: project.workspaceState,
     }
   }
   const text = String(args.text || '').slice(0, 400000)

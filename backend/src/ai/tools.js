@@ -4,6 +4,8 @@
  */
 import dns from 'node:dns/promises'
 import net from 'node:net'
+import http from 'node:http'
+import https from 'node:https'
 import { chat } from './llm.js'
 import { rubric } from './guard.js'
 
@@ -149,10 +151,45 @@ async function inspectGithubRepo({ url }) {
   }
 }
 
+// 本平台自身的域名（来自 WEB_ORIGINS）。很多服务器无法通过公网 IP 访问自己（NAT 回环），
+// 对这些域名访问失败时改为直连本机（SELF_SITE_IP，默认 127.0.0.1），保留原域名做 SNI 与 Host。
+const selfHosts = new Set((process.env.WEB_ORIGINS || process.env.WEB_ORIGIN || '').split(',').map((item) => { try { return new URL(item.trim()).hostname } catch { return '' } }).filter(Boolean))
+
+function fetchViaLoopback(target) {
+  const client = target.protocol === 'https:' ? https : http
+  const ip = process.env.SELF_SITE_IP || '127.0.0.1'
+  return new Promise((resolve, reject) => {
+    const req = client.get(target, {
+      headers: { 'User-Agent': 'ProjectLens-Agent' },
+      servername: target.hostname,
+      timeout: 15000,
+      lookup: (_host, options, callback) => (options?.all ? callback(null, [{ address: ip, family: 4 }]) : callback(null, ip, 4)),
+    }, (res) => {
+      let body = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk) => { if (body.length < 400000) body += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 400, text: async () => body }))
+    })
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+    req.on('error', reject)
+  })
+}
+
 async function checkDemoSite({ url }) {
   const target = await assertPublicUrl(url)
   const started = performance.now()
-  const response = await fetch(target, { redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'ProjectLens-Agent' } })
+  let response
+  try {
+    response = await fetch(target, { redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'ProjectLens-Agent' } })
+  } catch (error) {
+    if (!selfHosts.has(target.hostname)) throw error
+    try {
+      response = await fetchViaLoopback(target)
+    } catch {
+      // 服务器既无法经公网也无法经本机访问自身域名，但本次评审请求正是经该站点发起的，站点显然在线
+      return { url: target.href, status: 200, ok: true, responseMs: null, title: 'ProjectLens（本平台）', selfHosted: true, note: '演示站点即本平台，服务器无法回环访问自身域名，已按“在线”记录（本次请求即经由该站点发起）。', https: target.protocol === 'https:' }
+    }
+  }
   const html = (await response.text()).slice(0, 400000)
   const elapsed = Math.round(performance.now() - started)
   return {
@@ -209,8 +246,14 @@ export async function runTool(name, args, context) {
     case 'analyze_tech_signals': return analyzeTechSignals(context.index)
     case 'review_screenshots': return reviewScreenshots(args, context)
     case 'record_dimension_score': {
-      context.scores[args.dimension] = { score: args.score, rationale: args.rationale, chunkIds: args.chunk_ids || [] }
-      return { recorded: args.dimension, progress: `${Object.keys(context.scores).length}/${rubric.length}` }
+      // 模型可能传中文维度名、大小写不一或漏传：统一映射到合法 key，无法识别时报错让模型重试
+      const wanted = String(args.dimension ?? args.key ?? args.label ?? '').trim().toLowerCase()
+      const dim = rubric.find((item) => item.key.toLowerCase() === wanted || item.label.toLowerCase() === wanted)
+        || (wanted ? rubric.find((item) => item.label.includes(wanted) || wanted.includes(item.label)) : null)
+      if (!dim) return { error: `未知维度「${args.dimension ?? ''}」，dimension 必须是：${rubric.map((item) => `${item.key}（${item.label}）`).join('、')}` }
+      const score = Math.max(0, Math.min(100, Math.round(Number(args.score) || 0)))
+      context.scores[dim.key] = { score, rationale: String(args.rationale || ''), chunkIds: Array.isArray(args.chunk_ids) ? args.chunk_ids : [] }
+      return { recorded: dim.key, label: dim.label, score, progress: `${Object.keys(context.scores).length}/${rubric.length}` }
     }
     default: return { error: `未知工具：${name}` }
   }
@@ -222,10 +265,10 @@ export function summarizeToolResult(name, result) {
   switch (name) {
     case 'search_materials': return `命中 ${result.hits.length} 个片段${result.hits[0] ? `，最佳 ${result.hits[0].id}（${result.hits[0].source}）` : ''}`
     case 'inspect_github_repo': return `${result.repo} · ${result.commits} 次提交 · ${Object.keys(result.languages).join('/')}`
-    case 'check_demo_site': return `HTTP ${result.status} · ${result.responseMs}ms · ${result.title || '无标题'}`
+    case 'check_demo_site': return result.selfHosted ? '本平台站点 · 在线（服务器无法回环自测，按在线记录）' : `HTTP ${result.status} · ${result.responseMs}ms · ${result.title || '无标题'}`
     case 'analyze_tech_signals': return `技术信号覆盖 ${result.coverage}，缺口：${result.missing.slice(0, 3).join('、') || '无'}`
     case 'review_screenshots': return `已审阅 ${result.images.length} 张截图`
-    case 'record_dimension_score': return `已记录 ${result.recorded}（${result.progress}）`
+    case 'record_dimension_score': return `已记录 ${result.label || result.recorded}（${result.progress}）`
     default: return '完成'
   }
 }

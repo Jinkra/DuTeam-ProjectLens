@@ -66,9 +66,9 @@ ${isolate(retrieved || '（无可用片段）')}` },
     ...history,
     { role: 'user', content: question },
   ]
-  const maxTokens = { 快速响应: 600, 标准推理: 1200, 深度分析: 2400 }[preferences.effort] || 1200
+  const maxTokens = { 快速响应: 1200, 标准推理: 2000, 深度分析: 4000 }[preferences.effort] || 2000
   const reply = onEvent
-    ? await chatStream(provider, { messages: chatMessages, temperature: 0.35, maxTokens }, (token) => onEvent({ type: 'token', text: token }))
+    ? await chatStream(provider, { messages: chatMessages, temperature: 0.35, maxTokens }, (token) => onEvent({ type: 'token', text: token }), () => onEvent({ type: 'draft_reset' }))
     : await chat(provider, { messages: chatMessages, temperature: 0.35, maxTokens })
   const cited = new Set((reply.content.match(/\[C\d+\]/g) || []).map((tag) => tag.slice(1, -1)))
   return {
