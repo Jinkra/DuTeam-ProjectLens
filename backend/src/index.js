@@ -4,7 +4,7 @@ import cors from 'cors'
 import express from 'express'
 import crypto from 'node:crypto'
 import { requireAuth, signToken } from './auth.js'
-import { chatWithProject } from './assistant.js'
+import { chatWithProject, hasMaterialContent, mergeStoredProject } from './assistant.js'
 import { fetchProviderModels, getAiProvider, getAiProviders, publicProvider, saveAiProvider, testProvider } from './ai-config.js'
 import { createReview } from './review.js'
 import { analyzeDefenseAnswer } from './defense.js'
@@ -196,9 +196,16 @@ app.post('/api/usage/consume', requireAuth, async (req, res) => {
   res.json(result)
 })
 
+// 外部（API/MCP 等）调用助手时往往只传项目 id：未携带材料正文则从该用户保存的项目里补齐
+async function withStoredContext(userId, project, context = {}) {
+  if (hasMaterialContent(context)) return { project, context }
+  const data = await readStore()
+  return mergeStoredProject(data.projects.find((item) => item.id === project.id && item.userId === userId), project, context)
+}
+
 app.post('/api/assistant/chat', requireAuth, async (req, res) => {
   const { project, question, messages, context, preferences, providerId = 'deepseek' } = req.body
-  if (!project?.id || !project?.name || !question?.trim()) return res.status(400).json({ message: '请选择项目并输入问题。' })
+  if (!project?.id || !question?.trim()) return res.status(400).json({ message: '请选择项目并输入问题。' })
   if (question.trim().length > 2000) return res.status(400).json({ message: '单次提问不能超过2000字。' })
   const provider = await getAiProvider(providerId)
   if (!provider.configured) return res.status(503).json({ message: `暂未开放${provider.label}，请联系管理员完成模型配置。` })
@@ -206,7 +213,7 @@ app.post('/api/assistant/chat', requireAuth, async (req, res) => {
   const consumed = await consumeUsage(req.user.sub, effortUnits[preferences?.effort] || 2)
   if (consumed.error) return res.status(consumed.status).json({ message: consumed.error, usage: consumed.usage })
   try {
-    const answer = await chatWithProject({ project, question: question.trim(), messages, context, preferences, provider })
+    const answer = await chatWithProject({ ...(await withStoredContext(req.user.sub, project, context)), question: question.trim(), messages, preferences, provider })
     res.json({ ...answer, usage: consumed.usage })
   } catch (error) {
     console.error(error)
@@ -308,7 +315,7 @@ app.post('/api/reviews/agent', requireAuth, async (req, res) => {
 // 流式项目助手：RAG 检索相关片段后逐字输出
 app.post('/api/assistant/stream', requireAuth, async (req, res) => {
   const { project, question, messages, context, preferences, providerId = 'deepseek' } = req.body
-  if (!project?.id || !project?.name || !question?.trim()) return res.status(400).json({ message: '请选择项目并输入问题。' })
+  if (!project?.id || !question?.trim()) return res.status(400).json({ message: '请选择项目并输入问题。' })
   if (question.trim().length > 2000) return res.status(400).json({ message: '单次提问不能超过2000字。' })
   const provider = await getAiProvider(providerId)
   if (!provider.configured) return res.status(503).json({ message: `暂未开放${provider.label}，请联系管理员完成模型配置。` })
@@ -317,7 +324,7 @@ app.post('/api/assistant/stream', requireAuth, async (req, res) => {
   if (consumed.error) return res.status(consumed.status).json({ message: consumed.error, usage: consumed.usage })
   const stream = openEventStream(res)
   try {
-    const answer = await chatWithProject({ project, question: question.trim(), messages, context, preferences, provider, onEvent: (event) => stream.send(event) })
+    const answer = await chatWithProject({ ...(await withStoredContext(req.user.sub, project, context)), question: question.trim(), messages, preferences, provider, onEvent: (event) => stream.send(event) })
     stream.send({ type: 'final', answer: { ...answer, usage: consumed.usage } })
   } catch (error) {
     console.error(error)

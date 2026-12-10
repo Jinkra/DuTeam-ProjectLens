@@ -20,7 +20,7 @@ const MAX_ROUNDS = 10
 const MAX_TOOL_RESULT = 6000
 const REFLECT_THRESHOLD = 0.34
 
-function collectDocuments(project) {
+export function collectDocuments(project) {
   const docs = []
   if (project.description) docs.push({ name: '项目简介', content: project.description })
   if (project.material) docs.push({ name: '项目材料', content: project.material })

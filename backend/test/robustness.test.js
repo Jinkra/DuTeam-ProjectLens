@@ -258,3 +258,20 @@ test('记录维度评分：中文名/大小写自动映射，非法维度报错�
   assert.doesNotMatch(summarizeToolResult('record_dimension_score', c), /undefined/)
   assert.deepEqual(Object.keys(context.scores).sort(), ['aiDepth', 'practicality'])
 })
+
+test('助手：未携带材料时用已保存项目补齐材料与最近评审，携带材料时不覆盖', async () => {
+  const { hasMaterialContent, mergeStoredProject } = await import('../src/assistant.js')
+  const stored = {
+    name: '课伴', description: '校园学习助手', material: '检索方案：BM25 + 向量 + RRF 融合',
+    workspaceState: { workflow: { nodes: [{ data: { config: { files: [{ name: 'README.md', content: '讲义按标题切块' }] } } }] } },
+    review: { label: 'v1.2', total: 77, summary: '良好', dimensions: [], findings: [] },
+  }
+  assert.equal(hasMaterialContent({}), false)
+  assert.equal(hasMaterialContent({ materials: ['README.md'] }), false)
+  const merged = mergeStoredProject(stored, { id: 'p1' }, {})
+  assert.equal(merged.project.name, '课伴')
+  assert.deepEqual(merged.context.materials.map((m) => m.name), ['项目材料', 'README.md'])
+  assert.equal(merged.context.workflowReport.total, 77)
+  assert.deepEqual(mergeStoredProject(null, { id: 'x' }, {}), { project: { id: 'x' }, context: {} })
+  assert.equal(hasMaterialContent({ materials: [{ name: 'a', content: 'b' }] }), true)
+})

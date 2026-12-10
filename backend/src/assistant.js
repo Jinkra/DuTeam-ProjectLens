@@ -1,6 +1,7 @@
 import { chat, chatStream } from './ai/llm.js'
 import { buildIndex } from './ai/rag.js'
 import { detectInjection, isolate, redact } from './ai/guard.js'
+import { collectDocuments } from './ai/agent.js'
 
 function fallbackAnswer(project, question, context) {
   const name = project?.name || '当前项目'
@@ -79,5 +80,21 @@ ${isolate(retrieved || '（无可用片段）')}` },
     ],
     retrieval: { hits: hits.length, vectorMode: index.vectorMode },
     mode: 'ai',
+  }
+}
+
+export const hasMaterialContent = (context) => Array.isArray(context?.materials) && context.materials.some((item) => item && typeof item === 'object' && item.content)
+
+/** 用服务端保存的项目补齐材料与最近评审（调用方未提供材料正文时） */
+export function mergeStoredProject(stored, project, context = {}) {
+  if (!stored) return { project, context }
+  const review = stored.review
+  return {
+    project: { ...project, name: project.name || stored.name, description: project.description || stored.description, category: project.category || stored.category, status: project.status || stored.status },
+    context: {
+      ...context,
+      materials: collectDocuments(stored).filter((doc) => doc.name !== '项目简介'),
+      workflowReport: context?.workflowReport || (review ? { title: `${review.label || '最新'}评审报告`, total: review.total, summary: review.summary, dimensions: review.dimensions, findings: review.findings } : undefined),
+    },
   }
 }

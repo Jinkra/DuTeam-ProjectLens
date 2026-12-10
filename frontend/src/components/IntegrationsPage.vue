@@ -79,7 +79,7 @@ const groups: Array<{ name: string; items: Endpoint[] }> = [
     { method: 'POST', path: '/reviews/agent', desc: '直接提交材料运行评审 Agent（不落库），SSE 推送 stage / tool_call / guard / review 事件', body: '{ "providerId": "deepseek", "project": { "name": "…", "material": "…", "images": [] } }', sse: true },
   ] },
   { name: '项目助手', items: [
-    { method: 'POST', path: '/assistant/stream', desc: 'RAG 检索 + 流式回答，返回 [C#] 引用', body: '{ "project": { "id": "…", "name": "…" }, "question": "项目的创新点是什么？" }', sse: true },
+    { method: 'POST', path: '/assistant/stream', desc: 'RAG 检索 + 流式回答，返回 [C#] 引用；不传 context 时自动读取该项目已保存的材料与最近评审', body: '{ "project": { "id": "…" }, "question": "项目的创新点是什么？", "context": { "materials": [{ "name": "README.md", "content": "（可选，覆盖已保存材料）" }] } }', sse: true },
     { method: 'POST', path: '/projects/:id/defense/analyze', desc: '答辩教练：分析回答的结构、证据与可信度', body: '{ "question": "…", "answer": "…" }' },
   ] },
   { name: '账户', items: [
